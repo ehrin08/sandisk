@@ -1,17 +1,26 @@
-# EJ Chat - line editor with a live slash-command menu, plus an arrow-key list picker.
+# San Chat - line editor with a live slash-command menu, plus an arrow-key list picker.
 # Falls back to plain ReadLine when input/output is redirected. ASCII only.
 
 # Slash commands shown in the live menu and in /help.
 # args: '' = none, 'opt' = optional argument, 'req' = needs an argument
-$script:EJCommands = @(
+$script:SanCommands = @(
     @{ name = '/help';   args = '';    usage = '/help';         desc = 'show all commands' },
-    @{ name = '/model';  args = 'opt'; usage = '/model [name]'; desc = 'switch the Gemini model (brain)' },
+    @{ name = '/model';  args = 'opt'; usage = '/model [name]'; desc = 'switch the Gemini model (brain); /model refresh reloads the list' },
+    @{ name = '/auto';   args = '';    usage = '/auto';         desc = 'quick chat to the fast model, real work to the main one' },
+    @{ name = '/fast';   args = '';    usage = '/fast';         desc = 'use the fast model for everything' },
+    @{ name = '/smart';  args = '';    usage = '/smart';        desc = 'use the main model for everything' },
+    @{ name = '/usage';  args = '';    usage = '/usage';        desc = 'requests and tokens used today, and what is left' },
+    @{ name = '/city';   args = 'req'; usage = '/city <name>';  desc = 'set your city for the weather' },
+    @{ name = '/today';  args = '';    usage = '/today';        desc = 'greeting with date, weather and your last note' },
     @{ name = '/cmd';    args = 'req'; usage = '/cmd <task>';   desc = 'get the command for a task, copied to clipboard' },
     @{ name = '/clear';  args = '';    usage = '/clear';        desc = 'start a fresh conversation (memory is kept)' },
-    @{ name = '/memory'; args = '';    usage = '/memory';       desc = 'show what EJ remembers about you' },
-    @{ name = '/forget'; args = '';    usage = '/forget';       desc = 'wipe EJ''s memory' },
-    @{ name = '/save';   args = '';    usage = '/save';         desc = 'save this chat to EJChat\history' },
+    @{ name = '/memory'; args = '';    usage = '/memory';       desc = 'show what San remembers about you' },
+    @{ name = '/forget'; args = '';    usage = '/forget';       desc = 'wipe San''s memory' },
+    @{ name = '/save';   args = '';    usage = '/save';         desc = 'save this chat to SanChat\history' },
     @{ name = '/key';    args = '';    usage = '/key';          desc = 'change your Gemini API key' },
+    @{ name = '/health'; args = '';    usage = '/health';       desc = 'drive space and speed test' },
+    @{ name = '/whereabouts'; args = ''; usage = '/whereabouts'; desc = 'PCs this drive has been used on' },
+    @{ name = '/owner';  args = '';    usage = '/owner';        desc = 'set the lost-and-found card on the drive' },
     @{ name = '/exit';   args = '';    usage = '/exit';         desc = 'close the chat' }
 )
 
@@ -77,16 +86,16 @@ function Hide-Panel([int]$anchorTop) {
 function Get-CommandMatches([string]$text) {
     if (-not $text.StartsWith('/') -or $text.Contains(' ')) { return ,@() }
     $q = $text.Substring(1).ToLower()
-    $starts = @($EJCommands | Where-Object { $_.name.Substring(1).StartsWith($q) })
+    $starts = @($SanCommands | Where-Object { $_.name.Substring(1).StartsWith($q) })
     # also match inside names, and descriptions once a few letters are typed ("/mod", "/clip")
-    $inside = @($EJCommands | Where-Object {
+    $inside = @($SanCommands | Where-Object {
         -not $_.name.Substring(1).StartsWith($q) -and ($_.name.Contains($q) -or ($q.Length -ge 3 -and $_.desc.Contains($q)))
     })
     return ,@($starts + $inside)
 }
 
 # Read one line. Typing "/" opens a live command menu under the input.
-function Read-EJInput([string]$prompt, [ConsoleColor]$color) {
+function Read-SanInput([string]$prompt, [ConsoleColor]$color) {
     Write-Host -NoNewline $prompt -ForegroundColor $color
     if (-not (Test-InteractiveConsole)) { return [Console]::In.ReadLine() }
 
@@ -215,7 +224,7 @@ function Read-EJInput([string]$prompt, [ConsoleColor]$color) {
 }
 
 # Arrow-key list picker. $items: @{ label; note }. Returns the chosen index, or -1 if cancelled.
-function Select-EJOption([string]$title, $items, [int]$current = 0) {
+function Select-SanOption([string]$title, $items, [int]$current = 0) {
     $items = @($items)
     if ($items.Count -eq 0) { return -1 }
     if (-not (Test-InteractiveConsole)) {

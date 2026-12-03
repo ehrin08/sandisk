@@ -1,3 +1,3 @@
 @echo off
-rem Double-click to open EJ Chat. Works from any drive letter.
-start "EJ Chat" powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0EJChat\chat.ps1"
+rem Double-click to open San Chat. Works from any drive letter.
+start "San Chat" powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0SanChat\chat.ps1"

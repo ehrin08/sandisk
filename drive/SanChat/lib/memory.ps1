@@ -1,4 +1,4 @@
-# EJ Chat - memory: lasting facts about the user + recent conversation. ASCII only.
+# San Chat - memory: lasting facts about the user + recent conversation. ASCII only.
 
 $script:MemDir    = Join-Path $Here 'memory'
 $script:FactsPath  = Join-Path $MemDir 'facts.json'
@@ -18,6 +18,31 @@ function Write-JsonArray([string]$path, $items) {
     $json = ConvertTo-Json -InputObject @($items) -Depth 10
     if (@($items).Count -eq 0) { $json = '[]' }
     [IO.File]::WriteAllText($path, $json, $Utf8NoBom)
+}
+
+# JSON object files (usage, whereabouts, caches) as nested hashtables; @{} if missing or broken.
+function ConvertTo-SanHashtable($x) {
+    if ($x -is [System.Management.Automation.PSCustomObject]) {
+        $h = @{}
+        foreach ($p in $x.PSObject.Properties) { $h[$p.Name] = ConvertTo-SanHashtable $p.Value }
+        return $h
+    }
+    if ($x -is [array]) { return ,@($x | ForEach-Object { ConvertTo-SanHashtable $_ }) }
+    return $x
+}
+
+function Read-JsonObject([string]$path) {
+    if (-not (Test-Path $path)) { return @{} }
+    try {
+        $x = Get-Content $path -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($null -eq $x) { return @{} }
+        return (ConvertTo-SanHashtable $x)
+    } catch { return @{} }
+}
+
+function Write-JsonObject([string]$path, $obj) {
+    New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+    [IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject $obj -Depth 10), $Utf8NoBom)
 }
 
 function Get-MemoryFacts { return ,(Read-JsonArray $FactsPath) }
@@ -65,7 +90,7 @@ function Get-SystemText($cfg) {
     $s = [string]$cfg.system_prompt
     $s += "`n`nIt is now " + (Get-Date -Format 'dddd, MMMM d yyyy, h:mm tt') + '.'
     if ($cfg.tools) {
-        $s += "`nYou have tools to act on this PC: open websites, apps and files, list and read files on the EJ flash drive, check system info, save notes, take a screenshot to see what is on the screen, and run shell commands (PowerShell or cmd) after the user approves them. After running a command, briefly explain what the output means. Use them only when the user asks for something they help with. Opening things asks the user to confirm first; if they decline, just roll with it."
+        $s += "`nYou have tools to act on this PC: open websites, apps and files, list and read files on the San flash drive, check system info, save notes, take a screenshot to see what is on the screen, and run shell commands (PowerShell or cmd) after the user approves them. After running a command, briefly explain what the output means. Use them only when the user asks for something they help with. Opening things asks the user to confirm first; if they decline, just roll with it."
     }
     if ($cfg.memory) {
         $s += "`nWhen the user shares something lasting about themselves (their name, likes, goals, projects), call remember with a short fact. Don't announce every memory."

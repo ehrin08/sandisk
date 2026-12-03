@@ -1,13 +1,13 @@
-# EJ Chat - UI: banner, boot intro, streaming word-wrap writer. ASCII only.
+# San Chat - UI: banner, boot intro, streaming word-wrap writer. ASCII only.
 
-$script:EJLogo = @(
-    '    _____     _ ',
-    '   | ____|   | |',
-    '   |  _|  _  | |',
-    '   | |___| |_| |',
-    '   |_____|\___/ '
+$script:SanLogo = @(
+    '    ____    _    _   _ ',
+    '   / ___|  / \  | \ | |',
+    '   \___ \ / _ \ |  \| |',
+    '    ___) / ___ \| |\  |',
+    '   |____/_/   \_\_| \_|'
 )
-$script:EJLogoColors = 'Magenta', 'Magenta', 'Cyan', 'Cyan', 'Blue'
+$script:SanLogoColors = 'Magenta', 'Magenta', 'Cyan', 'Cyan', 'Blue'
 
 function Get-ConsoleWidth {
     try { return [Math]::Max(40, $Host.UI.RawUI.WindowSize.Width - 2) } catch { return 80 }
@@ -39,13 +39,13 @@ function Show-Intro($cfg, [int]$factCount) {
     $toolsState = if ($cfg.tools) { 'online' } else { 'off' }
     $steps = @(
         "mounting drive $DriveRoot",
-        'verifying volume EJ',
+        'verifying volume SANDISK',
         "linking neural core ($($cfg.model))",
         "loading memory ($factCount facts)",
         "tools $toolsState"
     )
     Write-Host ''
-    Write-Host '  EJ-OS v2  //  press any key to skip' -ForegroundColor DarkGray
+    Write-Host '  SAN-OS v3  //  press any key to skip' -ForegroundColor DarkGray
     Write-Host ''
     foreach ($s in $steps) {
         Write-Host -NoNewline '  [' -ForegroundColor DarkGray
@@ -69,12 +69,12 @@ function Show-Intro($cfg, [int]$factCount) {
     foreach ($noise in 0.55, 0.35, 0.18, 0.06) {
         Clear-Host
         Write-Host ''
-        for ($r = 0; $r -lt $EJLogo.Count; $r++) {
-            $chars = $EJLogo[$r].ToCharArray()
+        for ($r = 0; $r -lt $SanLogo.Count; $r++) {
+            $chars = $SanLogo[$r].ToCharArray()
             for ($c = 0; $c -lt $chars.Length; $c++) {
                 if ($chars[$c] -ne ' ' -and $rand.NextDouble() -lt $noise) { $chars[$c] = $glyphs[$rand.Next($glyphs.Length)] }
             }
-            $color = if ($rand.NextDouble() -lt $noise) { 'Green' } else { $EJLogoColors[$r] }
+            $color = if ($rand.NextDouble() -lt $noise) { 'Green' } else { $SanLogoColors[$r] }
             Write-Host (-join $chars) -ForegroundColor $color
         }
         if (Wait-Skippable 110) { return }
@@ -84,19 +84,24 @@ function Show-Intro($cfg, [int]$factCount) {
 function Show-Banner($cfg, [int]$factCount) {
     Clear-Host
     Write-Host ''
-    for ($i = 0; $i -lt $EJLogo.Count; $i++) { Write-Host $EJLogo[$i] -ForegroundColor $EJLogoColors[$i] }
+    for ($i = 0; $i -lt $SanLogo.Count; $i++) { Write-Host $SanLogo[$i] -ForegroundColor $SanLogoColors[$i] }
     Write-Host ''
     $mem   = if ($cfg.memory) { "memory: $factCount facts" } else { 'memory: off' }
     $tools = if ($cfg.tools) { 'tools: on' } else { 'tools: off' }
     $backups = @($cfg.fallback_models | Where-Object { $_ -and $_ -ne $cfg.model }).Count
-    $brain = if ($backups) { '{0} (+{1} backup)' -f $cfg.model, $backups } else { [string]$cfg.model }
+    $extra = @()
+    if (Test-SanFastModel $cfg) { $extra += ('{0} mode' -f (Get-SanMode $cfg)) }
+    if ($backups) { $extra += "+$backups backup" }
+    $left = Get-SanLeft ([string]$cfg.model)
+    if ($null -ne $left) { $extra += "$left left today" }
+    $brain = if ($extra.Count) { '{0} ({1})' -f $cfg.model, ($extra -join ', ') } else { [string]$cfg.model }
     Write-Host ("   {0} online  |  {1}  |  {2}  |  {3}" -f $cfg.bot_name, $brain, $mem, $tools) -ForegroundColor DarkGray
     Write-Host '   type /help for commands' -ForegroundColor DarkGray
     Write-Host ''
 }
 
 function Show-Help {
-    foreach ($c in $EJCommands) { Write-Host ('  ' + $c.usage.PadRight(15) + $c.desc) -ForegroundColor DarkGray }
+    foreach ($c in $SanCommands) { Write-Host ('  ' + $c.usage.PadRight(16) + $c.desc) -ForegroundColor DarkGray }
     Write-Host '  tip: type / to get a live menu of these' -ForegroundColor DarkGray
     Write-Host ''
 }
@@ -179,14 +184,14 @@ function Stop-Stream {
 function Read-ApiKey {
     Write-Host '  No Gemini API key yet.' -ForegroundColor Yellow
     Write-Host '  Get a free one at https://aistudio.google.com/apikey and paste it here.' -ForegroundColor Yellow
-    Write-Host '  (It is saved only on this drive, in EJChat\config.json.)' -ForegroundColor DarkGray
+    Write-Host '  (It is saved only on this drive, in SanChat\config.json.)' -ForegroundColor DarkGray
     $secure = Read-Host '  API key' -AsSecureString
     $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
     try { return ([Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)).Trim() }
     finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
 }
 
-function Confirm-EJ([string]$question) {
+function Confirm-San([string]$question) {
     Write-Host -NoNewline ("  " + $question + ' [y/N] ') -ForegroundColor Yellow
     $a = [Console]::In.ReadLine()
     return ($null -ne $a -and $a.Trim() -match '^(y|yes)$')

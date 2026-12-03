@@ -1,5 +1,5 @@
-# EJ Chat - tools Gemini can call. Anything that opens something asks y/N first.
-# File tools are locked to the EJ drive. ASCII only.
+# San Chat - tools Gemini can call. Anything that opens something asks y/N first.
+# File tools are locked to the San drive. ASCII only.
 
 function New-ToolDecl([string]$name, [string]$desc, [hashtable]$params, [string[]]$required) {
     $d = @{ name = $name; description = $desc }
@@ -16,9 +16,9 @@ function Get-ToolDeclarations($cfg) {
     if ($cfg.tools) {
         [void]$list.Add((New-ToolDecl 'open_website' 'Open a website in the default browser.' @{ url = (& $str 'Full http or https URL') } @('url')))
         [void]$list.Add((New-ToolDecl 'open_app' 'Launch an app on this PC by name, e.g. notepad, calculator, paint, explorer, chrome, edge, spotify, vscode, word, excel.' @{ name = (& $str 'App name') } @('name')))
-        [void]$list.Add((New-ToolDecl 'open_file' 'Open a file or folder on the EJ flash drive with its default app.' @{ path = (& $str 'Path relative to the drive root, e.g. "Enzo" or "RENDER1.png"') } @('path')))
-        [void]$list.Add((New-ToolDecl 'list_files' 'List files and folders on the EJ flash drive.' @{ path = (& $str 'Folder path relative to the drive root. Empty string for the root.') } $null))
-        [void]$list.Add((New-ToolDecl 'read_text_file' 'Read a text file (up to 20 KB) on the EJ flash drive.' @{ path = (& $str 'Path relative to the drive root') } @('path')))
+        [void]$list.Add((New-ToolDecl 'open_file' 'Open a file or folder on the San flash drive with its default app.' @{ path = (& $str 'Path relative to the drive root, e.g. "Enzo" or "RENDER1.png"') } @('path')))
+        [void]$list.Add((New-ToolDecl 'list_files' 'List files and folders on the San flash drive.' @{ path = (& $str 'Folder path relative to the drive root. Empty string for the root.') } $null))
+        [void]$list.Add((New-ToolDecl 'read_text_file' 'Read a text file (up to 20 KB) on the San flash drive.' @{ path = (& $str 'Path relative to the drive root') } @('path')))
         [void]$list.Add((New-ToolDecl 'system_info' 'Get the current date and time, PC name, Windows version, battery level and free space on the flash drive.' $null $null))
         [void]$list.Add((New-ToolDecl 'save_note' 'Save a note for the user to notes.txt on the drive.' @{ text = (& $str 'The note') } @('text')))
         [void]$list.Add((New-ToolDecl 'run_command' ('Run a shell command on this Windows PC and get its output. The user sees the command and must approve it first. ' +
@@ -31,7 +31,7 @@ function Get-ToolDeclarations($cfg) {
             @{ screen = @{ type = 'string'; enum = @('all', 'primary'); description = 'all = every monitor (default), primary = main monitor only' } } $null))
     }
     if ($cfg.memory) {
-        [void]$list.Add((New-ToolDecl 'remember' 'Save a short lasting fact about the user so you remember it in future chats.' @{ fact = (& $str 'e.g. "Name is EJ" or "Likes architecture"') } @('fact')))
+        [void]$list.Add((New-ToolDecl 'remember' 'Save a short lasting fact about the user so you remember it in future chats.' @{ fact = (& $str 'e.g. "Name is San" or "Likes architecture"') } @('fact')))
     }
     if ($list.Count -eq 0) { return $null }
     return ,$list.ToArray()
@@ -56,7 +56,7 @@ $script:AppAliases = @{
     'command prompt' = 'cmd'; 'terminal' = 'wt'; 'task manager' = 'taskmgr'; 'settings' = 'ms-settings:'
 }
 
-function Start-EJApp([string]$name) {
+function Start-SanApp([string]$name) {
     $key = $name.Trim().ToLower()
     $target = if ($AppAliases.ContainsKey($key)) { $AppAliases[$key] } else { $key }
     try { Start-Process $target -ErrorAction Stop; return "opened $name" } catch {}
@@ -89,29 +89,29 @@ function Get-SystemInfoText {
 
 # Capture the screen with the chat window minimized. Returns @{ mime; data (base64); width; height }.
 # Big screens are scaled so the long side is at most $MaxSide pixels (keeps uploads small).
-function Get-EJScreenshot([string]$screen, [int]$MaxSide = 2560) {
+function Get-SanScreenshot([string]$screen, [int]$MaxSide = 2560) {
     Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-    if (-not ('EJ.Win32' -as [type])) {
-        Add-Type -Namespace EJ -Name Win32 -MemberDefinition @'
+    if (-not ('San.Win32' -as [type])) {
+        Add-Type -Namespace San -Name Win32 -MemberDefinition @'
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 '@
     }
-    [void][EJ.Win32]::SetProcessDPIAware()   # real pixels on scaled (125%, 150%) displays
+    [void][San.Win32]::SetProcessDPIAware()   # real pixels on scaled (125%, 150%) displays
     $b = if ($screen -eq 'primary') { [Windows.Forms.Screen]::PrimaryScreen.Bounds } else { [Windows.Forms.SystemInformation]::VirtualScreen }
 
     # the window you typed in (console or Windows Terminal) is in front right now: tuck it away
-    $win = [EJ.Win32]::GetForegroundWindow()
-    $hid = ($win -ne [IntPtr]::Zero) -and [EJ.Win32]::ShowWindow($win, 6)   # 6 = minimize
+    $win = [San.Win32]::GetForegroundWindow()
+    $hid = ($win -ne [IntPtr]::Zero) -and [San.Win32]::ShowWindow($win, 6)   # 6 = minimize
     if ($hid) { Start-Sleep -Milliseconds 450 }                               # let the animation finish
     $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
     try {
         $g = [Drawing.Graphics]::FromImage($bmp)
         try { $g.CopyFromScreen($b.X, $b.Y, 0, 0, $b.Size) } finally { $g.Dispose() }
     } finally {
-        if ($hid) { [void][EJ.Win32]::ShowWindow($win, 9); [void][EJ.Win32]::SetForegroundWindow($win) }   # 9 = restore
+        if ($hid) { [void][San.Win32]::ShowWindow($win, 9); [void][San.Win32]::SetForegroundWindow($win) }   # 9 = restore
     }
 
     $img = $bmp
@@ -135,7 +135,7 @@ function Get-EJScreenshot([string]$screen, [int]$MaxSide = 2560) {
 
 $script:RiskyCommand ='(?i)(\bdel\b.*\s/s|\berase\b|\brd\b|\brmdir\b|\bremove-item\b.*-r|\brm\b\s+-r|(^|[;&|(]\s*)format(\.com)?\s+[a-z]:|format-volume|\bdiskpart\b|\breg\s+(delete|add)\b|\bshutdown\b|stop-computer|restart-computer|set-executionpolicy|\bbcdedit\b|cipher\s+/w|clear-disk|remove-partition|\btakeown\b|\bicacls\b)'
 
-function Invoke-EJCommand($cfg, [string]$command, [string]$shell, [string]$purpose) {
+function Invoke-SanCommand($cfg, [string]$command, [string]$shell, [string]$purpose) {
     if (-not $command.Trim()) { return @{ error = 'empty command' } }
     if ($shell -ne 'cmd') { $shell = 'powershell' }
 
@@ -147,7 +147,7 @@ function Invoke-EJCommand($cfg, [string]$command, [string]$shell, [string]$purpo
         Write-Host '  |  !! this can delete or change things on your PC' -ForegroundColor Red
     }
     Write-Host '  +--' -ForegroundColor DarkGray
-    if (-not (Confirm-EJ 'Run it?')) { return @{ result = 'user declined' } }
+    if (-not (Confirm-San 'Run it?')) { return @{ result = 'user declined' } }
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     if ($shell -eq 'cmd') {
@@ -158,9 +158,9 @@ function Invoke-EJCommand($cfg, [string]$command, [string]$shell, [string]$purpo
         $psi.StandardErrorEncoding  = [Text.Encoding]::GetEncoding($oem)
     } else {
         # errors go to stdout as plain text (otherwise PowerShell sends them as CLIXML)
-        $full = '[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference=''SilentlyContinue''; $global:EJErr=$false' + "`n" +
-                "& {`n" + $command + "`n} 2>&1 | ForEach-Object { if (`$_ -is [Management.Automation.ErrorRecord]) { `$global:EJErr=`$true; 'ERROR: ' + `$_.Exception.Message } else { `$_ } } | Out-String -Stream -Width 200`n" +
-                'if ($global:EJErr) { exit 1 } elseif ($LASTEXITCODE) { exit $LASTEXITCODE }'
+        $full = '[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference=''SilentlyContinue''; $global:SanErr=$false' + "`n" +
+                "& {`n" + $command + "`n} 2>&1 | ForEach-Object { if (`$_ -is [Management.Automation.ErrorRecord]) { `$global:SanErr=`$true; 'ERROR: ' + `$_.Exception.Message } else { `$_ } } | Out-String -Stream -Width 200`n" +
+                'if ($global:SanErr) { exit 1 } elseif ($LASTEXITCODE) { exit $LASTEXITCODE }'
         $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($full))
         $psi.FileName = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
         $psi.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + $enc
@@ -215,7 +215,7 @@ function Invoke-EJCommand($cfg, [string]$command, [string]$shell, [string]$purpo
 }
 
 # Runs one tool call. Always returns a hashtable for functionResponse.response.
-function Invoke-EJTool($cfg, [string]$name, $a) {
+function Invoke-SanTool($cfg, [string]$name, $a) {
     $argText = ''
     if ($a) { $argText = (@($a.PSObject.Properties) | ForEach-Object { [string]$_.Value }) -join ', ' }
     if ($argText.Length -gt 60) { $argText = $argText.Substring(0, 57) + '...' }
@@ -227,28 +227,28 @@ function Invoke-EJTool($cfg, [string]$name, $a) {
                 $url = [string]$a.url
                 if ($url -notmatch '^https?://') { $url = 'https://' + $url }
                 if (-not [Uri]::IsWellFormedUriString($url, 'Absolute')) { return @{ error = 'not a valid URL' } }
-                if (-not (Confirm-EJ "Open $url ?")) { return @{ result = 'user declined' } }
+                if (-not (Confirm-San "Open $url ?")) { return @{ result = 'user declined' } }
                 Start-Process $url
                 return @{ result = "opened $url" }
             }
             'open_app' {
                 $app = [string]$a.name
                 if ($app -notmatch '^[\w .\-+]{1,40}$') { return @{ error = 'app name not allowed' } }
-                if (-not (Confirm-EJ "Open the app '$app' ?")) { return @{ result = 'user declined' } }
-                $r = Start-EJApp $app
+                if (-not (Confirm-San "Open the app '$app' ?")) { return @{ result = 'user declined' } }
+                $r = Start-SanApp $app
                 if ($r) { return @{ result = $r } } else { return @{ error = "couldn't find an app called $app" } }
             }
             'open_file' {
                 $full = Resolve-DrivePath $a.path
-                if (-not $full) { return @{ error = 'only files on the EJ drive can be opened' } }
+                if (-not $full) { return @{ error = 'only files on the San drive can be opened' } }
                 if (-not (Test-Path -LiteralPath $full)) { return @{ error = 'not found' } }
-                if (-not (Confirm-EJ "Open $full ?")) { return @{ result = 'user declined' } }
+                if (-not (Confirm-San "Open $full ?")) { return @{ result = 'user declined' } }
                 Invoke-Item -LiteralPath $full
                 return @{ result = "opened $full" }
             }
             'list_files' {
                 $full = Resolve-DrivePath $a.path
-                if (-not $full) { return @{ error = 'only folders on the EJ drive can be listed' } }
+                if (-not $full) { return @{ error = 'only folders on the San drive can be listed' } }
                 if (-not (Test-Path -LiteralPath $full -PathType Container)) { return @{ error = 'folder not found' } }
                 $items = Get-ChildItem -LiteralPath $full -ErrorAction SilentlyContinue | Select-Object -First 200
                 $out = foreach ($i in $items) {
@@ -258,7 +258,7 @@ function Invoke-EJTool($cfg, [string]$name, $a) {
             }
             'read_text_file' {
                 $full = Resolve-DrivePath $a.path
-                if (-not $full) { return @{ error = 'only files on the EJ drive can be read' } }
+                if (-not $full) { return @{ error = 'only files on the San drive can be read' } }
                 if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { return @{ error = 'file not found' } }
                 if ((Get-Item -LiteralPath $full).Length -gt 20KB) { return @{ error = 'file is bigger than 20 KB' } }
                 $t = Get-Content -LiteralPath $full -Raw -Encoding UTF8
@@ -267,17 +267,17 @@ function Invoke-EJTool($cfg, [string]$name, $a) {
             }
             'system_info' { return @{ result = (Get-SystemInfoText) } }
             'screenshot' {
-                if (-not (Confirm-EJ 'Take a screenshot and send it to Gemini?')) { return @{ result = 'user declined' } }
-                $shot = Get-EJScreenshot ([string]$a.screen)
+                if (-not (Confirm-San 'Take a screenshot and send it to Gemini?')) { return @{ result = 'user declined' } }
+                $shot = Get-SanScreenshot ([string]$a.screen)
                 Write-Dim ('[captured {0}x{1}]' -f $shot.width, $shot.height)
-                # _image is pulled out by Invoke-EJTurn and sent to Gemini as an image part
+                # _image is pulled out by Invoke-SanTurn and sent to Gemini as an image part
                 return @{ result = ('screenshot taken ({0}x{1}), image attached' -f $shot.width, $shot.height); _image = $shot }
             }
-            'run_command' { return (Invoke-EJCommand $cfg ([string]$a.command) ([string]$a.shell) ([string]$a.purpose)) }
+            'run_command' { return (Invoke-SanCommand $cfg ([string]$a.command) ([string]$a.shell) ([string]$a.purpose)) }
             'save_note' {
                 $line = '[{0}] {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm'), ([string]$a.text).Trim()
                 [IO.File]::AppendAllText((Join-Path $Here 'notes.txt'), $line + "`r`n", $Utf8NoBom)
-                return @{ result = 'saved to EJChat\notes.txt' }
+                return @{ result = 'saved to SanChat\notes.txt' }
             }
             'remember' {
                 $r = Add-MemoryFact ([string]$a.fact)

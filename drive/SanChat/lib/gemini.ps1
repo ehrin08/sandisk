@@ -1,4 +1,4 @@
-# EJ Chat - Gemini client: streaming replies + function-call (tool) loop. ASCII only.
+# San Chat - Gemini client: streaming replies + function-call (tool) loop. ASCII only.
 
 Add-Type -AssemblyName System.Net.Http
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -13,31 +13,32 @@ function Show-Spinner([string]$label) {
 }
 function Clear-Spinner([string]$label) { Write-Host -NoNewline ("`r" + (' ' * ($label.Length + 2)) + "`r") }
 
-# Main model first, then fallbacks; models that recently failed go to the back of the line.
-$script:ModelRestUntil = @{}
+# Model order, resting and usage counting live in usage.ps1 (Get-SanModelOrder, Register-SanRateLimit).
 $script:ActiveModel = $null
-function Get-EJModelOrder($cfg) {
-    $all = New-Object System.Collections.ArrayList
-    foreach ($m in @($cfg.model) + @($cfg.fallback_models)) {
-        $m = [string]$m
-        if ($m -and -not ($all -contains $m)) { [void]$all.Add($m) }
-    }
-    $now = Get-Date
-    $ready   = @($all | Where-Object { -not $script:ModelRestUntil.ContainsKey($_) -or $script:ModelRestUntil[$_] -le $now })
-    $resting = @($all | Where-Object { $ready -notcontains $_ })
-    return @($ready + $resting)
+
+function Get-GeminiMessage($resp, [string]$raw) {
+    $json = $null
+    try { $json = $raw | ConvertFrom-Json } catch {}
+    if ($json -and $json.error) { return [string]$json.error.message } else { return [string]$resp.ReasonPhrase }
 }
 
 function Get-GeminiErrorText($resp, [string]$raw, $cfg, [string]$model) {
     $code = [int]$resp.StatusCode
-    $json = $null
-    try { $json = $raw | ConvertFrom-Json } catch {}
-    $msg = if ($json -and $json.error) { $json.error.message } else { $resp.ReasonPhrase }
+    $msg = Get-GeminiMessage $resp $raw
+    if ($code -eq 429) {
+        $info = Read-GeminiLimitInfo $msg
+        $until = Get-SanRestUntil $model
+        $wait = if ($until) { Format-Wait ($until - (Get-Date)) } else { 'a minute' }
+        if ($info.daily) {
+            $lim = if ($info.limit) { " ($($info.limit) requests a day)" } else { '' }
+            return "Daily free limit reached for $model$lim. It resets in $wait. Add fallback_models in config.json, or try /fast."
+        }
+        return "Too many requests to $model right now (free tier). Try again in $wait."
+    }
     $hint = switch ($code) {
         400 { if ($msg -match 'API key') { 'Your API key looks wrong. Type /key to change it.' } else { '' } }
         403 { 'That API key is not allowed to use Gemini. Type /key to change it.' }
-        404 { "Model '$model' wasn't found. Fix 'model' in config.json." }
-        429 { 'Rate limit hit (free tier). Wait a minute and try again.' }
+        404 { "Model '$model' wasn't found. Pick another with /model." }
         503 { 'Google says the model is busy. Try again in a bit, or add more fallback_models in config.json.' }
         default { '' }
     }
@@ -45,7 +46,7 @@ function Get-GeminiErrorText($resp, [string]$raw, $cfg, [string]$model) {
 }
 
 # One streamed request. Prints text live. Returns @{ ok; parts; text } or @{ ok=$false; error }.
-function Invoke-GeminiStream($cfg, $history, [string]$systemText, $toolDecls, [switch]$Quiet) {
+function Invoke-GeminiStream($cfg, $history, [string]$systemText, $toolDecls, [switch]$Quiet, [string]$Route = 'main') {
     $body = @{
         systemInstruction = @{ parts = @(@{ text = $systemText }) }
         contents          = @($history)
@@ -57,8 +58,9 @@ function Invoke-GeminiStream($cfg, $history, [string]$systemText, $toolDecls, [s
     $label = '  {0} is thinking ' -f $cfg.bot_name
     $resp = $null
 
-    # Try the main model, then each fallback, skipping ones that just failed.
-    $models = @(Get-EJModelOrder $cfg)
+    # Try the route's model, then the others; resting ones (limited or busy) are tried last.
+    $models = @(Get-SanModelOrder $cfg $Route)
+    $preferred = if ($Route -eq 'fast' -and (Test-SanFastModel $cfg)) { [string]$cfg.fast_model } else { [string]$cfg.model }
     for ($i = 0; $i -lt $models.Count; $i++) {
         $model = $models[$i]
         $uri = 'https://generativelanguage.googleapis.com/v1beta/models/{0}:streamGenerateContent?alt=sse' -f $model
@@ -75,26 +77,28 @@ function Invoke-GeminiStream($cfg, $history, [string]$systemText, $toolDecls, [s
         }
         $resp = $send.Result
         if ($resp.IsSuccessStatusCode) {
-            if ($model -ne $script:ActiveModel) {
-                if ($script:ActiveModel -or $model -ne $cfg.model) {
-                    Clear-Spinner $label
-                    Write-Dim ('[switched brain to {0}]' -f $model)
-                }
-                $script:ActiveModel = $model
+            # only mention it when a backup answers instead of the model this message was meant for
+            if ($model -ne $preferred -and $model -ne $script:ActiveModel -and -not $Quiet) {
+                Clear-Spinner $label
+                $why = if (Get-SanRestUntil $preferred) { 'is resting' } else { 'is unavailable' }
+                Write-Dim ('[{0} {1}, {2} is answering]' -f $preferred, $why, $model)
             }
+            $script:ActiveModel = $model
             break
         }
 
         $code = [int]$resp.StatusCode
         $raw = $Utf8NoBom.GetString($resp.Content.ReadAsByteArrayAsync().Result)
+        # out of quota / busy / gone: rest this model (saved to disk) and try the next one
+        if ($code -eq 429) {
+            [void](Register-SanRateLimit $model (Get-GeminiMessage $resp $raw))
+        } elseif ($code -eq 404) { Set-SanModelRest $model (Get-Date).AddDays(1) }
+        elseif ($code -in 500, 503, 504) { Set-SanModelRest $model (Get-Date).AddMinutes(2) }
         $canFallBack = ($code -in 404, 429, 500, 503, 504) -and ($i -lt $models.Count - 1)
         if (-not $canFallBack) {
             Clear-Spinner $label
             return @{ ok = $false; error = (Get-GeminiErrorText $resp $raw $cfg $model) }
         }
-        # busy / out of quota / gone: rest this model for a while and try the next one
-        $rest = if ($code -eq 404) { 1440 } elseif ($code -eq 429) { 10 } else { 2 }
-        $script:ModelRestUntil[$model] = (Get-Date).AddMinutes($rest)
     }
 
     $reader = New-Object System.IO.StreamReader ($resp.Content.ReadAsStreamAsync().Result), $Utf8NoBom
@@ -103,6 +107,7 @@ function Invoke-GeminiStream($cfg, $history, [string]$systemText, $toolDecls, [s
     $started = $false
     $blocked = $null
     $finish = $null
+    $tokens = 0
     try {
         while ($true) {
             $lt = $reader.ReadLineAsync()
@@ -117,6 +122,7 @@ function Invoke-GeminiStream($cfg, $history, [string]$systemText, $toolDecls, [s
             $chunk = $null
             try { $chunk = $line.Substring(5).Trim() | ConvertFrom-Json } catch { continue }
             if ($chunk.promptFeedback -and $chunk.promptFeedback.blockReason) { $blocked = $chunk.promptFeedback.blockReason }
+            if ($chunk.usageMetadata -and $chunk.usageMetadata.totalTokenCount) { $tokens = [int]$chunk.usageMetadata.totalTokenCount }
             if (-not $chunk.candidates) { continue }
             $cand = $chunk.candidates[0]
             if ($cand.finishReason) { $finish = $cand.finishReason }
@@ -128,7 +134,8 @@ function Invoke-GeminiStream($cfg, $history, [string]$systemText, $toolDecls, [s
                     if (-not $started) {
                         Clear-Spinner $label
                         if (-not $script:HeaderShown) {
-                            Write-Host ('{0}:' -f $cfg.bot_name) -ForegroundColor $BotColor
+                            $tag = if ($model -eq $cfg.fast_model -and $model -ne $cfg.model) { ' (fast)' } else { '' }
+                            Write-Host ('{0}{1}:' -f $cfg.bot_name, $tag) -ForegroundColor $BotColor
                             $script:HeaderShown = $true
                         }
                         Start-Stream $BotColor ([int]$cfg.typing_ms)
@@ -142,6 +149,7 @@ function Invoke-GeminiStream($cfg, $history, [string]$systemText, $toolDecls, [s
     } finally {
         $reader.Dispose()
         if ($started) { Stop-Stream } else { Clear-Spinner $label }
+        Add-SanUsage $model $tokens
     }
 
     if ($parts.Count -eq 0) {
@@ -152,7 +160,7 @@ function Invoke-GeminiStream($cfg, $history, [string]$systemText, $toolDecls, [s
 }
 
 # "Give me the command for X": one command + one line of explanation, copied to the clipboard.
-function Invoke-EJCommandHelper($cfg, [string]$task) {
+function Invoke-SanCommandHelper($cfg, [string]$task) {
     $system = 'You are a Windows command-line expert. The user describes a task. Reply with EXACTLY two lines and nothing else. ' +
               'Line 1: a single command that does it (PowerShell 5.1 by default; use cmd syntax only if the user asks for cmd). No backticks, no code fences, no prompt symbol. ' +
               'Line 2: one short plain sentence saying what it does, mentioning anything risky.'
@@ -171,7 +179,7 @@ function Invoke-EJCommandHelper($cfg, [string]$task) {
 }
 
 # Screenshots are big: keep only the newest one in the conversation, swap older ones for a note.
-function Remove-EJOldImages($history) {
+function Remove-SanOldImages($history) {
     foreach ($m in $history) {
         $parts = @($m.parts)
         $hasImage = @($parts | Where-Object { $_ -is [hashtable] -and $_.ContainsKey('inlineData') }).Count -gt 0
@@ -183,13 +191,14 @@ function Remove-EJOldImages($history) {
 }
 
 # One user message -> as many model/tool rounds as needed. Appends everything to $history.
-function Invoke-EJTurn($cfg, $history) {
+function Invoke-SanTurn($cfg, $history) {
     $script:HeaderShown = $false
     $system = Get-SystemText $cfg
     $decls = Get-ToolDeclarations $cfg
     $allText = ''
+    $route = Get-SanRoute $cfg $history     # fast or main, decided once for the whole turn
     for ($round = 0; $round -lt 6; $round++) {
-        $r = Invoke-GeminiStream $cfg $history $system $decls
+        $r = Invoke-GeminiStream $cfg $history $system $decls -Route $route
         if (-not $r.ok) { return $r }
         [void]$history.Add(@{ role = 'model'; parts = @($r.parts) })
         $allText += $r.text
@@ -202,15 +211,15 @@ function Invoke-EJTurn($cfg, $history) {
         $images = New-Object System.Collections.ArrayList
         foreach ($p in $calls) {
             $name = [string]$p.functionCall.name
-            $result = Invoke-EJTool $cfg $name $p.functionCall.args
+            $result = Invoke-SanTool $cfg $name $p.functionCall.args
             if ($result -is [hashtable] -and $result.ContainsKey('_image')) {
                 [void]$images.Add(@{ inlineData = @{ mimeType = $result._image.mime; data = $result._image.data } })
                 $result.Remove('_image')
             }
             [void]$responses.Add(@{ functionResponse = @{ name = $name; response = $result } })
         }
-        if ($images.Count -gt 0) { Remove-EJOldImages $history }
+        if ($images.Count -gt 0) { Remove-SanOldImages $history }
         [void]$history.Add(@{ role = 'user'; parts = @($responses) + @($images) })
     }
-    return @{ ok = $false; error = 'EJ got stuck in a loop of tool calls. Try asking differently.' }
+    return @{ ok = $false; error = 'San got stuck in a loop of tool calls. Try asking differently.' }
 }
