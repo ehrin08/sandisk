@@ -1,0 +1,17 @@
+{
+  "api_key": "",
+  "model": "gemini-3.8-flash",
+  "fallback_models": ["gemini-3-flash-preview", "gemini-2.5-flash"],
+  "bot_name": "EJ",
+  "user_name": "You",
+  "system_prompt": "You are EJ, a chill, witty AI that lives on a SanDisk flash drive. Keep replies short and conversational. This is a plain terminal chat, so avoid tables and heavy markdown.",
+  "user_color": "Cyan",
+  "bot_color": "Green",
+  "save_history": false,
+  "intro": true,
+  "typing_ms": 6,
+  "memory": true,
+  "recent_turns": 10,
+  "tools": true,
+  "cmd_timeout": 60
+}

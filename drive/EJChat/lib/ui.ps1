@@ -1,0 +1,193 @@
+# EJ Chat - UI: banner, boot intro, streaming word-wrap writer. ASCII only.
+
+$script:EJLogo = @(
+    '    _____     _ ',
+    '   | ____|   | |',
+    '   |  _|  _  | |',
+    '   | |___| |_| |',
+    '   |_____|\___/ '
+)
+$script:EJLogoColors = 'Magenta', 'Magenta', 'Cyan', 'Cyan', 'Blue'
+
+function Get-ConsoleWidth {
+    try { return [Math]::Max(40, $Host.UI.RawUI.WindowSize.Width - 2) } catch { return 80 }
+}
+
+function Get-Color($name, $fallback) {
+    try { return [ConsoleColor]([string]$name) } catch { return $fallback }
+}
+
+# True if a key was pressed (consumes it). Also true when input is redirected,
+# so animations auto-skip in scripted runs.
+function Test-KeySkip {
+    try {
+        if ([Console]::KeyAvailable) { [void][Console]::ReadKey($true); return $true }
+        return $false
+    } catch { return $true }
+}
+
+function Wait-Skippable([int]$ms) {
+    Start-Sleep -Milliseconds $ms
+    return (Test-KeySkip)
+}
+
+function Show-Intro($cfg, [int]$factCount) {
+    if (-not $cfg.intro) { return }
+    Clear-Host
+    if (Test-KeySkip) { return }
+
+    $toolsState = if ($cfg.tools) { 'online' } else { 'off' }
+    $steps = @(
+        "mounting drive $DriveRoot",
+        'verifying volume EJ',
+        "linking neural core ($($cfg.model))",
+        "loading memory ($factCount facts)",
+        "tools $toolsState"
+    )
+    Write-Host ''
+    Write-Host '  EJ-OS v2  //  press any key to skip' -ForegroundColor DarkGray
+    Write-Host ''
+    foreach ($s in $steps) {
+        Write-Host -NoNewline '  [' -ForegroundColor DarkGray
+        Write-Host -NoNewline ' OK ' -ForegroundColor Green
+        Write-Host ("] " + $s) -ForegroundColor DarkGray
+        if (Wait-Skippable 170) { return }
+    }
+    Write-Host ''
+    $w = 32
+    for ($i = 0; $i -le $w; $i++) {
+        $bar = ('#' * $i) + ('-' * ($w - $i))
+        Write-Host -NoNewline ("`r  booting [" + $bar + '] ' + [int]($i * 100 / $w) + '%') -ForegroundColor Cyan
+        if (Wait-Skippable 22) { Write-Host ''; return }
+    }
+    Write-Host ''
+    Start-Sleep -Milliseconds 150
+
+    # glitch the logo in
+    $glyphs = '#@%&$*+=?!/\<>01'.ToCharArray()
+    $rand = New-Object Random
+    foreach ($noise in 0.55, 0.35, 0.18, 0.06) {
+        Clear-Host
+        Write-Host ''
+        for ($r = 0; $r -lt $EJLogo.Count; $r++) {
+            $chars = $EJLogo[$r].ToCharArray()
+            for ($c = 0; $c -lt $chars.Length; $c++) {
+                if ($chars[$c] -ne ' ' -and $rand.NextDouble() -lt $noise) { $chars[$c] = $glyphs[$rand.Next($glyphs.Length)] }
+            }
+            $color = if ($rand.NextDouble() -lt $noise) { 'Green' } else { $EJLogoColors[$r] }
+            Write-Host (-join $chars) -ForegroundColor $color
+        }
+        if (Wait-Skippable 110) { return }
+    }
+}
+
+function Show-Banner($cfg, [int]$factCount) {
+    Clear-Host
+    Write-Host ''
+    for ($i = 0; $i -lt $EJLogo.Count; $i++) { Write-Host $EJLogo[$i] -ForegroundColor $EJLogoColors[$i] }
+    Write-Host ''
+    $mem   = if ($cfg.memory) { "memory: $factCount facts" } else { 'memory: off' }
+    $tools = if ($cfg.tools) { 'tools: on' } else { 'tools: off' }
+    $backups = @($cfg.fallback_models | Where-Object { $_ -and $_ -ne $cfg.model }).Count
+    $brain = if ($backups) { '{0} (+{1} backup)' -f $cfg.model, $backups } else { [string]$cfg.model }
+    Write-Host ("   {0} online  |  {1}  |  {2}  |  {3}" -f $cfg.bot_name, $brain, $mem, $tools) -ForegroundColor DarkGray
+    Write-Host '   type /help for commands' -ForegroundColor DarkGray
+    Write-Host ''
+}
+
+function Show-Help {
+    foreach ($c in $EJCommands) { Write-Host ('  ' + $c.usage.PadRight(15) + $c.desc) -ForegroundColor DarkGray }
+    Write-Host '  tip: type / to get a live menu of these' -ForegroundColor DarkGray
+    Write-Host ''
+}
+
+function Write-Dim([string]$text) { Write-Host ('  ' + $text) -ForegroundColor DarkGray }
+
+# Wrap a finished block of text (used for errors and fixed messages).
+function Write-Wrapped([string]$text, [ConsoleColor]$color, [string]$indent = '  ') {
+    $max = (Get-ConsoleWidth) - $indent.Length
+    foreach ($para in ($text -split "`r?`n")) {
+        if ($para.Trim() -eq '') { Write-Host ''; continue }
+        $line = ''
+        foreach ($word in ($para -split ' ')) {
+            if ($line.Length -gt 0 -and ($line.Length + 1 + $word.Length) -gt $max) {
+                Write-Host ($indent + $line) -ForegroundColor $color
+                $line = $word
+            } elseif ($line.Length -eq 0) { $line = $word } else { $line += ' ' + $word }
+        }
+        Write-Host ($indent + $line) -ForegroundColor $color
+    }
+}
+
+# ---------- streaming writer: prints text as it arrives, wrapping on words ----------
+function Start-Stream([ConsoleColor]$color, [int]$typingMs) {
+    $script:SW = @{
+        color = $color; typing = $typingMs; width = (Get-ConsoleWidth); indent = '  '
+        col = 0; pending = ''; space = $false; lineStart = $true
+    }
+}
+
+function Write-StreamWord([string]$word) {
+    $sw = $script:SW
+    # light markdown cleanup for a plain terminal
+    if ($sw.lineStart -and $word -match '^#{1,6}$') { return }
+    if ($sw.lineStart -and $word -eq '*') { $word = '-' }
+    $word = $word.Replace('**', '').Replace('`', '')
+    if ($word -eq '') { return }
+
+    if ($sw.col -eq 0) { Write-Host -NoNewline $sw.indent; $sw.col = $sw.indent.Length; $sw.space = $false }
+    $need = $word.Length + $(if ($sw.space) { 1 } else { 0 })
+    if (-not $sw.lineStart -and ($sw.col + $need) -gt $sw.width) {
+        Write-Host ''
+        Write-Host -NoNewline $sw.indent
+        $sw.col = $sw.indent.Length
+        $sw.space = $false
+    }
+    $out = $(if ($sw.space) { ' ' } else { '' }) + $word
+    Write-Host -NoNewline $out -ForegroundColor $sw.color
+    $sw.col += $out.Length
+    $sw.space = $false
+    $sw.lineStart = $false
+    if ($sw.typing -gt 0) { Start-Sleep -Milliseconds ([Math]::Min(60, $sw.typing * $word.Length)) }
+}
+
+function Write-StreamText([string]$text) {
+    $sw = $script:SW
+    $sw.pending += $text
+    while ($true) {
+        $m = [regex]::Match($sw.pending, '[ \t\r\n]')
+        if (-not $m.Success) { break }
+        $word = $sw.pending.Substring(0, $m.Index)
+        $sep = $m.Value
+        $sw.pending = $sw.pending.Substring($m.Index + 1)
+        if ($word) { Write-StreamWord $word }
+        if ($sep -eq "`n") {
+            Write-Host ''
+            $sw.col = 0; $sw.space = $false; $sw.lineStart = $true
+        } elseif ($sep -ne "`r" -and $sw.col -gt 0) {
+            $sw.space = $true
+        }
+    }
+}
+
+function Stop-Stream {
+    $sw = $script:SW
+    if ($sw.pending) { Write-StreamWord $sw.pending; $sw.pending = '' }
+    if ($sw.col -gt 0) { Write-Host '' }
+}
+
+function Read-ApiKey {
+    Write-Host '  No Gemini API key yet.' -ForegroundColor Yellow
+    Write-Host '  Get a free one at https://aistudio.google.com/apikey and paste it here.' -ForegroundColor Yellow
+    Write-Host '  (It is saved only on this drive, in EJChat\config.json.)' -ForegroundColor DarkGray
+    $secure = Read-Host '  API key' -AsSecureString
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+    try { return ([Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)).Trim() }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+}
+
+function Confirm-EJ([string]$question) {
+    Write-Host -NoNewline ("  " + $question + ' [y/N] ') -ForegroundColor Yellow
+    $a = [Console]::In.ReadLine()
+    return ($null -ne $a -and $a.Trim() -match '^(y|yes)$')
+}

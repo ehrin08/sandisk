@@ -1,0 +1,6 @@
+# Personal data that lives on the drive - never commit
+drive/EJChat/config.json
+drive/EJChat/memory/
+drive/EJChat/history/
+drive/EJChat/notes.txt
+drive/EJChat/watcher.json
