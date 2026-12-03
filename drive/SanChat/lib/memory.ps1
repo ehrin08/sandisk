@@ -90,7 +90,7 @@ function Get-SystemText($cfg) {
     $s = [string]$cfg.system_prompt
     $s += "`n`nIt is now " + (Get-Date -Format 'dddd, MMMM d yyyy, h:mm tt') + '.'
     if ($cfg.tools) {
-        $s += "`nYou have tools to act on this PC: open websites, apps and files, list and read files on the San flash drive, check system info, save notes, take a screenshot to see what is on the screen, and run shell commands (PowerShell or cmd) after the user approves them. After running a command, briefly explain what the output means. Use them only when the user asks for something they help with. Opening things asks the user to confirm first; if they decline, just roll with it."
+        $s += "`nYou have tools to act on this PC: open websites, apps and files, list and read files on the San flash drive, check system info, save notes, look at the screen (whole screen, one window, or a region the user drags), check Wi-Fi and what's using the CPU, close apps, scan for space to free, and run shell commands (PowerShell or cmd) after the user approves them. After running a command, briefly explain what the output means. Use them only when the user asks for something they help with. Opening things asks the user to confirm first; if they decline, just roll with it."
     }
     if ($cfg.memory) {
         $s += "`nWhen the user shares something lasting about themselves (their name, likes, goals, projects), call remember with a short fact. Don't announce every memory."

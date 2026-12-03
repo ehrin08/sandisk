@@ -137,6 +137,7 @@ function Get-SanRoute($cfg, $history) {
     for ($i = $history.Count - 1; $i -ge 0; $i--) {
         $parts = @($history[$i].parts)
         if (-not $msg -and $history[$i].role -eq 'user') {
+            if (@($parts | Where-Object { $_.inlineData }).Count -gt 0) { return 'main' }   # images and voice need the full model
             $msg = (@($parts | Where-Object { $_.text } | ForEach-Object { [string]$_.text }) -join ' ')
             continue
         }

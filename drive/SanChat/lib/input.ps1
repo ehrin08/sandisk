@@ -4,24 +4,38 @@
 # Slash commands shown in the live menu and in /help.
 # args: '' = none, 'opt' = optional argument, 'req' = needs an argument
 $script:SanCommands = @(
-    @{ name = '/help';   args = '';    usage = '/help';         desc = 'show all commands' },
-    @{ name = '/model';  args = 'opt'; usage = '/model [name]'; desc = 'switch the Gemini model (brain); /model refresh reloads the list' },
-    @{ name = '/auto';   args = '';    usage = '/auto';         desc = 'quick chat to the fast model, real work to the main one' },
-    @{ name = '/fast';   args = '';    usage = '/fast';         desc = 'use the fast model for everything' },
-    @{ name = '/smart';  args = '';    usage = '/smart';        desc = 'use the main model for everything' },
-    @{ name = '/usage';  args = '';    usage = '/usage';        desc = 'requests and tokens used today, and what is left' },
-    @{ name = '/city';   args = 'req'; usage = '/city <name>';  desc = 'set your city for the weather' },
-    @{ name = '/today';  args = '';    usage = '/today';        desc = 'greeting with date, weather and your last note' },
-    @{ name = '/cmd';    args = 'req'; usage = '/cmd <task>';   desc = 'get the command for a task, copied to clipboard' },
-    @{ name = '/clear';  args = '';    usage = '/clear';        desc = 'start a fresh conversation (memory is kept)' },
-    @{ name = '/memory'; args = '';    usage = '/memory';       desc = 'show what San remembers about you' },
-    @{ name = '/forget'; args = '';    usage = '/forget';       desc = 'wipe San''s memory' },
-    @{ name = '/save';   args = '';    usage = '/save';         desc = 'save this chat to SanChat\history' },
-    @{ name = '/key';    args = '';    usage = '/key';          desc = 'change your Gemini API key' },
-    @{ name = '/health'; args = '';    usage = '/health';       desc = 'drive space and speed test' },
-    @{ name = '/whereabouts'; args = ''; usage = '/whereabouts'; desc = 'PCs this drive has been used on' },
-    @{ name = '/owner';  args = '';    usage = '/owner';        desc = 'set the lost-and-found card on the drive' },
-    @{ name = '/exit';   args = '';    usage = '/exit';         desc = 'close the chat' }
+    @{ name = '/help';    args = '';    usage = '/help';           desc = 'show all commands' },
+    @{ name = '/retry';   args = '';    usage = '/retry';          desc = 'ask your last message again' },
+    @{ name = '/undo';    args = '';    usage = '/undo';           desc = 'remove your last message and the reply' },
+    @{ name = '/copy';    args = 'opt'; usage = '/copy [code]';    desc = 'copy the last reply (or just its code) to the clipboard' },
+    @{ name = '/snip';    args = 'opt'; usage = '/snip [question]'; desc = 'drag a box on screen and ask about it' },
+    @{ name = '/screen';  args = 'opt'; usage = '/screen [question]'; desc = 'ask about the whole screen' },
+    @{ name = '/talk';    args = '';    usage = '/talk';           desc = 'say your message out loud (Enter sends)' },
+    @{ name = '/voice';   args = 'opt'; usage = '/voice [on|off|list|name]'; desc = 'San reads replies aloud' },
+    @{ name = '/model';   args = 'opt'; usage = '/model [name]';   desc = 'switch the Gemini model (brain); /model refresh reloads the list' },
+    @{ name = '/auto';    args = '';    usage = '/auto';           desc = 'quick chat to the fast model, real work to the main one' },
+    @{ name = '/fast';    args = '';    usage = '/fast';           desc = 'use the fast model for everything' },
+    @{ name = '/smart';   args = '';    usage = '/smart';          desc = 'use the main model for everything' },
+    @{ name = '/usage';   args = '';    usage = '/usage';          desc = 'requests and tokens used today, and what is left' },
+    @{ name = '/cmd';     args = 'req'; usage = '/cmd <task>';     desc = 'get the command for a task, copied to clipboard' },
+    @{ name = '/cleanup'; args = '';    usage = '/cleanup';        desc = 'free space on this PC (asks before each item)' },
+    @{ name = '/wifi';    args = '';    usage = '/wifi';           desc = 'Wi-Fi signal, ping and download speed' },
+    @{ name = '/top';     args = '';    usage = '/top';            desc = 'what is using the CPU and memory' },
+    @{ name = '/theme';   args = '';    usage = '/theme';          desc = 'pick a color theme' },
+    @{ name = '/today';   args = '';    usage = '/today';          desc = 'greeting with date, weather and your last note' },
+    @{ name = '/city';    args = 'req'; usage = '/city <name>';    desc = 'set your city for the weather' },
+    @{ name = '/clear';   args = '';    usage = '/clear';          desc = 'start a fresh conversation (memory is kept)' },
+    @{ name = '/memory';  args = '';    usage = '/memory';         desc = 'show what San remembers about you' },
+    @{ name = '/forget';  args = '';    usage = '/forget';         desc = 'wipe San''s memory' },
+    @{ name = '/save';    args = '';    usage = '/save';           desc = 'save this chat to SanChat\history' },
+    @{ name = '/key';     args = '';    usage = '/key';            desc = 'change your Gemini API key' },
+    @{ name = '/lock';    args = 'opt'; usage = '/lock [off]';     desc = 'lock the API key with a passphrase' },
+    @{ name = '/forgetpc'; args = '';   usage = '/forgetpc';       desc = 'make this PC ask for the passphrase again' },
+    @{ name = '/update';  args = '';    usage = '/update';         desc = 'get the newest San from GitHub' },
+    @{ name = '/health';  args = '';    usage = '/health';         desc = 'drive space and speed test' },
+    @{ name = '/whereabouts'; args = ''; usage = '/whereabouts';   desc = 'PCs this drive has been used on' },
+    @{ name = '/owner';   args = '';    usage = '/owner';          desc = 'set the lost-and-found card on the drive' },
+    @{ name = '/exit';    args = '';    usage = '/exit';           desc = 'close the chat' }
 )
 
 $script:InputHistory = New-Object System.Collections.ArrayList
@@ -115,6 +129,7 @@ function Read-SanInput([string]$prompt, [ConsoleColor]$color) {
 
     while ($true) {
         $k = & $script:ReadKeyFn
+        if ($script:Synth) { Stop-SanSpeech }   # typing cuts San off mid-sentence
         $key = $k.Key
         $ch = $k.KeyChar
         $ctrl = [bool]($k.Modifiers -band [ConsoleModifiers]::Control)
@@ -200,18 +215,25 @@ function Read-SanInput([string]$prompt, [ConsoleColor]$color) {
         # ---- draw the command menu ----
         if ($menuOpen) {
             $lines = New-Object System.Collections.ArrayList
+            $more = ''
             if ($cmds.Count -eq 0) {
                 [void]$lines.Add(@{ text = '  no matching command'; fg = 'DarkGray' })
             } else {
-                $show = [Math]::Min(9, $cmds.Count)
-                for ($i = 0; $i -lt $show; $i++) {
+                # a 9-row window that scrolls with the selection
+                $win = 9
+                $first = [Math]::Max(0, [Math]::Min($sel - $win + 1, $cmds.Count - $win))
+                if ($sel -lt $win) { $first = 0 }
+                $last = [Math]::Min($cmds.Count, $first + $win)
+                for ($i = $first; $i -lt $last; $i++) {
                     $c = $cmds[$i]
-                    $row = '  ' + $c.usage.PadRight(15) + $c.desc
+                    $row = '  ' + $c.usage.PadRight(19) + $c.desc
                     if ($i -eq $sel) { [void]$lines.Add(@{ text = $row; fg = 'White'; bg = 'DarkCyan' }) }
                     else { [void]$lines.Add(@{ text = $row; fg = 'Gray' }) }
                 }
+                $hidden = $cmds.Count - ($last - $first)
+                if ($hidden -gt 0) { $more = '   ({0} more: arrows or keep typing)' -f $hidden }
             }
-            [void]$lines.Add(@{ text = '  up/down choose   tab complete   enter run   esc close'; fg = 'DarkGray' })
+            [void]$lines.Add(@{ text = ('  up/down choose   tab complete   enter run   esc close' + $more); fg = 'DarkGray' })
             $scrolled = Show-Panel $anchorTop $lines
             $startTop -= $scrolled
             $anchorTop -= $scrolled

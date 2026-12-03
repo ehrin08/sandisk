@@ -178,14 +178,14 @@ function Invoke-SanCommandHelper($cfg, [string]$task) {
     try { Set-Clipboard -Value $command; Write-Dim 'copied to clipboard' } catch {}
 }
 
-# Screenshots are big: keep only the newest one in the conversation, swap older ones for a note.
-function Remove-SanOldImages($history) {
+# Images and voice clips are big: keep only the newest one in the conversation, swap older ones for a note.
+function Remove-SanOldMedia($history) {
     foreach ($m in $history) {
         $parts = @($m.parts)
         $hasImage = @($parts | Where-Object { $_ -is [hashtable] -and $_.ContainsKey('inlineData') }).Count -gt 0
         if (-not $hasImage) { continue }
         $m.parts = @($parts | ForEach-Object {
-            if ($_ -is [hashtable] -and $_.ContainsKey('inlineData')) { @{ text = '[an earlier screenshot was here]' } } else { $_ }
+            if ($_ -is [hashtable] -and $_.ContainsKey('inlineData')) { @{ text = '[earlier image or voice message removed]' } } else { $_ }
         })
     }
 }
@@ -218,7 +218,7 @@ function Invoke-SanTurn($cfg, $history) {
             }
             [void]$responses.Add(@{ functionResponse = @{ name = $name; response = $result } })
         }
-        if ($images.Count -gt 0) { Remove-SanOldImages $history }
+        if ($images.Count -gt 0) { Remove-SanOldMedia $history }
         [void]$history.Add(@{ role = 'user'; parts = @($responses) + @($images) })
     }
     return @{ ok = $false; error = 'San got stuck in a loop of tool calls. Try asking differently.' }

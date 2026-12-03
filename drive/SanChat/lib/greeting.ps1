@@ -2,17 +2,36 @@
 
 $script:GreetPath = Join-Path $MemDir 'greeting.json'
 
-# One line like "Manila: Partly cloudy +31C", or $null if offline / slow (3 s max).
-function Get-SanWeather($cfg) {
+$script:WeatherTask = $null
+
+# Fire the weather request early (before the intro) so it's ready by the time the greeting shows.
+function Start-SanWeather($cfg) {
     try {
         $city = [Uri]::EscapeDataString(([string]$cfg.weather_city).Trim())
         $uri = 'https://wttr.in/{0}?format=%25l:+%25C+%25t' -f $city
         $req = New-Object System.Net.Http.HttpRequestMessage ([System.Net.Http.HttpMethod]::Get), $uri
         $req.Headers.Add('User-Agent', 'curl/8')
-        $task = $script:Client.SendAsync($req)
+        $script:WeatherTask = $script:Client.SendAsync($req)
+    } catch { $script:WeatherTask = $null }
+}
+
+function Test-SanGreetingDue($cfg) {
+    if (-not $cfg.greeting) { return $false }
+    return ((Read-JsonObject $GreetPath).last -ne (Get-Date).ToString('yyyy-MM-dd'))
+}
+
+# One line like "Manila: Partly cloudy +31C", or $null if offline / slow (3 s max from now).
+function Get-SanWeather($cfg) {
+    try {
+        if (-not $script:WeatherTask) { Start-SanWeather $cfg }
+        $task = $script:WeatherTask
+        $script:WeatherTask = $null
+        if (-not $task) { return $null }
         $sw = [Diagnostics.Stopwatch]::StartNew()
-        while (-not $task.IsCompleted -and $sw.ElapsedMilliseconds -lt 3000) { Show-Spinner '  checking the weather '; Start-Sleep -Milliseconds 80 }
-        Clear-Spinner '  checking the weather '
+        if (-not $task.IsCompleted) {
+            while (-not $task.IsCompleted -and $sw.ElapsedMilliseconds -lt 3000) { Show-Spinner '  checking the weather '; Start-Sleep -Milliseconds 80 }
+            Clear-Spinner '  checking the weather '
+        }
         if (-not $task.IsCompleted -or $task.IsFaulted -or -not $task.Result.IsSuccessStatusCode) { return $null }
         $t = $Utf8NoBom.GetString($task.Result.Content.ReadAsByteArrayAsync().Result).Trim()
         if (-not $t -or $t.Length -gt 120 -or $t -match '(?i)unknown location|<html|error') { return $null }

@@ -9,6 +9,43 @@ $script:SanLogo = @(
 )
 $script:SanLogoColors = 'Magenta', 'Magenta', 'Cyan', 'Cyan', 'Blue'
 
+# Color presets for /theme. user/bot are saved to config as user_color/bot_color, so editing
+# those by hand still works; the logo colors come from the theme name.
+$script:SanThemes = [ordered]@{
+    default = @{ user = 'Cyan';    bot = 'Green';    logo = @('Magenta', 'Magenta', 'Cyan', 'Cyan', 'Blue');         note = 'cyan and green, the classic' }
+    neon    = @{ user = 'Magenta'; bot = 'Cyan';     logo = @('Magenta', 'Magenta', 'Cyan', 'Cyan', 'Yellow');       note = 'magenta and cyan, loud' }
+    sandisk = @{ user = 'White';   bot = 'Red';      logo = @('Red', 'Red', 'Red', 'White', 'White');                note = 'SanDisk red and white' }
+    ocean   = @{ user = 'Cyan';    bot = 'DarkCyan'; logo = @('Cyan', 'Cyan', 'DarkCyan', 'Blue', 'Blue');           note = 'cool blues' }
+    matrix  = @{ user = 'Green';   bot = 'DarkGreen'; logo = @('Green', 'Green', 'DarkGreen', 'DarkGreen', 'Green'); note = 'green on black' }
+    mono    = @{ user = 'White';   bot = 'Gray';     logo = @('White', 'White', 'Gray', 'Gray', 'DarkGray');         note = 'no colors, easy on the eyes' }
+}
+
+# Apply $cfg.theme (logo) and $cfg.user_color / bot_color (text) to the session.
+function Use-SanTheme($cfg) {
+    $t = $SanThemes[[string]$cfg.theme]
+    if (-not $t) { $t = $SanThemes['default'] }
+    $script:SanLogoColors = $t.logo
+    $script:UserColor = Get-Color $cfg.user_color ([ConsoleColor]$t.user)
+    $script:BotColor  = Get-Color $cfg.bot_color  ([ConsoleColor]$t.bot)
+}
+
+function Select-SanTheme($cfg, $factCount) {
+    $names = @($SanThemes.Keys)
+    $items = foreach ($n in $names) { @{ label = $n; note = $SanThemes[$n].note } }
+    $cur = [Math]::Max(0, [array]::IndexOf([string[]]$names, [string]$cfg.theme))
+    $i = Select-SanOption 'Pick a theme' $items $cur
+    if ($i -lt 0) { Write-Dim 'kept your colors'; return }
+    $t = $SanThemes[$names[$i]]
+    foreach ($k in 'theme', 'user_color', 'bot_color') {
+        if (-not ($cfg.PSObject.Properties.Name -contains $k)) { $cfg | Add-Member -NotePropertyName $k -NotePropertyValue '' }
+    }
+    $cfg.theme = $names[$i]; $cfg.user_color = $t.user; $cfg.bot_color = $t.bot
+    Save-SanConfig $cfg
+    Use-SanTheme $cfg
+    Show-Banner $cfg $factCount
+    Write-Wrapped ('Theme set to {0}. Looking good.' -f $names[$i]) $BotColor
+}
+
 function Get-ConsoleWidth {
     try { return [Math]::Max(40, $Host.UI.RawUI.WindowSize.Width - 2) } catch { return 80 }
 }
@@ -45,7 +82,7 @@ function Show-Intro($cfg, [int]$factCount) {
         "tools $toolsState"
     )
     Write-Host ''
-    Write-Host '  SAN-OS v3  //  press any key to skip' -ForegroundColor DarkGray
+    Write-Host ('  SAN-OS v{0}  //  press any key to skip' -f (Get-SanVersion)) -ForegroundColor DarkGray
     Write-Host ''
     foreach ($s in $steps) {
         Write-Host -NoNewline '  [' -ForegroundColor DarkGray
@@ -101,9 +138,13 @@ function Show-Banner($cfg, [int]$factCount) {
 }
 
 function Show-Help {
-    foreach ($c in $SanCommands) { Write-Host ('  ' + $c.usage.PadRight(16) + $c.desc) -ForegroundColor DarkGray }
+    foreach ($c in $SanCommands) { Write-Host ('  ' + $c.usage.PadRight(27) + $c.desc) -ForegroundColor DarkGray }
     Write-Host '  tip: type / to get a live menu of these' -ForegroundColor DarkGray
     Write-Host ''
+}
+
+function Get-SanVersion {
+    try { return ([IO.File]::ReadAllText((Join-Path $Here 'VERSION'))).Trim() } catch { return '?' }
 }
 
 function Write-Dim([string]$text) { Write-Host ('  ' + $text) -ForegroundColor DarkGray }

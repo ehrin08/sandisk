@@ -4,6 +4,8 @@
 #   san cmd <task>          just give me the command for <task>, copied to the clipboard
 #   san model [name]        switch San's Gemini model (arrow-key picker without a name)
 #   san usage               requests used today and what's left
+#   san update              get the newest San from GitHub
+#   san top / san wifi      what's using the CPU / Wi-Fi and speed check
 # ASCII only.
 
 $words = @($args | ForEach-Object { [string]$_ })
@@ -11,7 +13,14 @@ if ($words.Count -eq 0) { & (Join-Path $PSScriptRoot 'chat.ps1'); exit }
 
 . (Join-Path $PSScriptRoot 'lib\core.ps1')
 
-if (-not $cfg.api_key) {
+# commands that don't need Gemini
+if ($words[0] -ieq 'update' -or $words[0] -ieq '/update') { Invoke-SanUpdate $cfg; exit }
+if ($words[0] -ieq 'top' -or $words[0] -ieq '/top') { foreach ($l in ((Get-SanTopText) -split "`n")) { Write-Dim $l }; exit }
+if ($words[0] -ieq 'wifi' -or $words[0] -ieq '/wifi') { foreach ($l in ((Get-SanWifiText -SpeedTest) -split "`n")) { Write-Dim $l }; exit }
+
+if (Test-SanKeyLocked $cfg) {
+    if (-not (Unlock-SanApiKey $cfg)) { exit 1 }
+} elseif (-not $cfg.api_key) {
     Write-Host '  San has no Gemini API key yet. Double-click START.bat on the drive once to set it up.' -ForegroundColor Yellow
     exit 1
 }

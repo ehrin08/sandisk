@@ -26,12 +26,22 @@ function Get-ToolDeclarations($cfg) {
             'Prefer read-only commands, keep it to one command, never chain destructive steps, and never run interactive programs. Starts in the user''s home folder.') `
             @{ command = (& $str 'The command to run'); shell = @{ type = 'string'; enum = @('powershell', 'cmd'); description = 'Which shell. Default powershell.' }; purpose = (& $str 'Short plain-English description of what this does, shown to the user') } `
             @('command', 'purpose')))
-        [void]$list.Add((New-ToolDecl 'screenshot' ('Take a screenshot of the PC screen and look at it. The chat window is hidden while it captures. ' +
-            'Use it when the user asks about something on their screen (an error, a window, a page, "what am I looking at"). The user must approve it first.') `
-            @{ screen = @{ type = 'string'; enum = @('all', 'primary'); description = 'all = every monitor (default), primary = main monitor only' } } $null))
+        [void]$list.Add((New-ToolDecl 'screenshot' ('Look at the PC screen. The chat window is hidden while it captures. ' +
+            'Use it when the user asks about something on their screen (an error, a window, a page, "what am I looking at"). The user must approve it first. ' +
+            'area=window captures one app window by title (e.g. "chrome", "excel"); area=region lets the user drag a box around the part they mean.') `
+            @{ area = @{ type = 'string'; enum = @('screen', 'window', 'region'); description = 'screen (default), window, or region' }
+               window = (& $str 'For area=window: part of the window title or app name')
+               screen = @{ type = 'string'; enum = @('all', 'primary'); description = 'For area=screen: all monitors (default) or primary only' } } $null))
+    }
+    if ($cfg.tools) {
+        [void]$list.Add((New-ToolDecl 'cleanup_scan' 'See how much space can be freed on this PC (temp files, browser caches, recycle bin...). Report only: tell the user to type /cleanup to actually free it, item by item.' $null $null))
+        [void]$list.Add((New-ToolDecl 'wifi_info' 'Wi-Fi network, signal, link speed and ping times. Set speed_test=true to also measure download speed (takes ~10 s).' @{ speed_test = @{ type = 'boolean'; description = 'Also run a ~10 s download speed test' } } $null))
+        [void]$list.Add((New-ToolDecl 'wifi_password' 'Show the saved password of a Wi-Fi network on this PC (the current one if no name). The user must approve it.' @{ name = (& $str 'Wi-Fi network name; empty for the current one') } $null))
+        [void]$list.Add((New-ToolDecl 'top_processes' 'Which apps are using the most CPU and memory right now.' $null $null))
+        [void]$list.Add((New-ToolDecl 'close_app' 'Close an app by name (e.g. chrome, spotify). Windows system processes are refused. The user must approve it.' @{ name = (& $str 'App or process name') } @('name')))
     }
     if ($cfg.memory) {
-        [void]$list.Add((New-ToolDecl 'remember' 'Save a short lasting fact about the user so you remember it in future chats.' @{ fact = (& $str 'e.g. "Name is San" or "Likes architecture"') } @('fact')))
+        [void]$list.Add((New-ToolDecl 'remember' 'Save a short lasting fact about the user so you remember it in future chats.' @{ fact = (& $str 'e.g. "Name is Alex" or "Likes architecture"') } @('fact')))
     }
     if ($list.Count -eq 0) { return $null }
     return ,$list.ToArray()
@@ -85,52 +95,6 @@ function Get-SystemInfoText {
         $lines += ('flash drive: {0:N1} GB free of {1:N1} GB' -f ($d.AvailableFreeSpace / 1GB), ($d.TotalSize / 1GB))
     } catch {}
     return ($lines -join "`n")
-}
-
-# Capture the screen with the chat window minimized. Returns @{ mime; data (base64); width; height }.
-# Big screens are scaled so the long side is at most $MaxSide pixels (keeps uploads small).
-function Get-SanScreenshot([string]$screen, [int]$MaxSide = 2560) {
-    Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-    if (-not ('San.Win32' -as [type])) {
-        Add-Type -Namespace San -Name Win32 -MemberDefinition @'
-[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-'@
-    }
-    [void][San.Win32]::SetProcessDPIAware()   # real pixels on scaled (125%, 150%) displays
-    $b = if ($screen -eq 'primary') { [Windows.Forms.Screen]::PrimaryScreen.Bounds } else { [Windows.Forms.SystemInformation]::VirtualScreen }
-
-    # the window you typed in (console or Windows Terminal) is in front right now: tuck it away
-    $win = [San.Win32]::GetForegroundWindow()
-    $hid = ($win -ne [IntPtr]::Zero) -and [San.Win32]::ShowWindow($win, 6)   # 6 = minimize
-    if ($hid) { Start-Sleep -Milliseconds 450 }                               # let the animation finish
-    $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
-    try {
-        $g = [Drawing.Graphics]::FromImage($bmp)
-        try { $g.CopyFromScreen($b.X, $b.Y, 0, 0, $b.Size) } finally { $g.Dispose() }
-    } finally {
-        if ($hid) { [void][San.Win32]::ShowWindow($win, 9); [void][San.Win32]::SetForegroundWindow($win) }   # 9 = restore
-    }
-
-    $img = $bmp
-    $scale = [Math]::Min(1.0, $MaxSide / [double][Math]::Max($b.Width, $b.Height))
-    if ($scale -lt 1.0) {
-        $img = New-Object Drawing.Bitmap ([int]($b.Width * $scale)), ([int]($b.Height * $scale))
-        $g = [Drawing.Graphics]::FromImage($img)
-        $g.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-        $g.DrawImage($bmp, 0, 0, $img.Width, $img.Height)
-        $g.Dispose(); $bmp.Dispose()
-    }
-    $ms = New-Object IO.MemoryStream
-    try {
-        $jpeg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
-        $ep = New-Object Drawing.Imaging.EncoderParameters 1
-        $ep.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality), ([long]85)
-        $img.Save($ms, $jpeg, $ep)
-        return @{ mime = 'image/jpeg'; data = [Convert]::ToBase64String($ms.ToArray()); width = $img.Width; height = $img.Height }
-    } finally { $ms.Dispose(); $img.Dispose() }
 }
 
 $script:RiskyCommand ='(?i)(\bdel\b.*\s/s|\berase\b|\brd\b|\brmdir\b|\bremove-item\b.*-r|\brm\b\s+-r|(^|[;&|(]\s*)format(\.com)?\s+[a-z]:|format-volume|\bdiskpart\b|\breg\s+(delete|add)\b|\bshutdown\b|stop-computer|restart-computer|set-executionpolicy|\bbcdedit\b|cipher\s+/w|clear-disk|remove-partition|\btakeown\b|\bicacls\b)'
@@ -267,12 +231,20 @@ function Invoke-SanTool($cfg, [string]$name, $a) {
             }
             'system_info' { return @{ result = (Get-SystemInfoText) } }
             'screenshot' {
-                if (-not (Confirm-San 'Take a screenshot and send it to Gemini?')) { return @{ result = 'user declined' } }
-                $shot = Get-SanScreenshot ([string]$a.screen)
-                Write-Dim ('[captured {0}x{1}]' -f $shot.width, $shot.height)
+                $area = if ($a.area) { [string]$a.area } else { 'screen' }
+                $what = switch ($area) { 'window' { "the '$($a.window)' window" } 'region' { 'a part of the screen you pick' } default { 'the screen' } }
+                if (-not (Confirm-San "Capture $what and send it to Gemini?")) { return @{ result = 'user declined' } }
+                $shot = Get-SanScreenshot ([string]$a.screen) -area $area -window ([string]$a.window)
+                if ($shot.error) { return @{ error = $shot.error } }
+                Write-Dim ('[captured {0}, {1}x{2}]' -f $shot.what, $shot.width, $shot.height)
                 # _image is pulled out by Invoke-SanTurn and sent to Gemini as an image part
-                return @{ result = ('screenshot taken ({0}x{1}), image attached' -f $shot.width, $shot.height); _image = $shot }
+                return @{ result = ('captured {0} ({1}x{2}), image attached' -f $shot.what, $shot.width, $shot.height); _image = $shot }
             }
+            'cleanup_scan' { return @{ result = (Get-SanCleanupText) } }
+            'wifi_info' { return @{ result = (Get-SanWifiText -SpeedTest:([bool]$a.speed_test)) } }
+            'wifi_password' { return (Get-SanWifiPassword ([string]$a.name)) }
+            'top_processes' { return @{ result = (Get-SanTopText) } }
+            'close_app' { return (Stop-SanApp ([string]$a.name)) }
             'run_command' { return (Invoke-SanCommand $cfg ([string]$a.command) ([string]$a.shell) ([string]$a.purpose)) }
             'save_note' {
                 $line = '[{0}] {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm'), ([string]$a.text).Trim()

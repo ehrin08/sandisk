@@ -1,4 +1,4 @@
-# San Chat v2 - a terminal AI chat that lives on a flash drive.
+# San Chat v3 - a terminal AI chat that lives on a flash drive.
 # Brain: Google Gemini API. Runs on stock Windows PowerShell 5.1 (no installs).
 # Keep every .ps1 here ASCII-only: PS 5.1 reads BOM-less scripts as ANSI.
 
@@ -19,18 +19,45 @@ function Save-Transcript($cfg, $history) {
     return $file
 }
 
+# Send one user turn (text, image or voice) and handle the reply. Shared by typing, /retry, /snip, /talk.
+function Send-SanMessage($cfg, $history, $turn) {
+    if (@($turn.parts | Where-Object { $_.inlineData }).Count -gt 0) { Remove-SanOldMedia $history }   # keep only the newest image/clip
+    $mark = $history.Count
+    [void]$history.Add($turn)
+    Write-Host ''
+    $r = Invoke-SanTurn $cfg $history
+    if ($r.ok) {
+        Save-RecentTurns $cfg $history
+        Invoke-SanSpeech $cfg $r.text
+    } else {
+        # drop the unanswered turn (and any half-done tool steps) so you can retry
+        $history.RemoveRange($mark, $history.Count - $mark)
+        Write-Wrapped $r.error ([ConsoleColor]::Red)
+    }
+}
+
+function New-SanImageTurn($shot, [string]$question) {
+    if (-not $question) { $question = 'What do you see here? Explain anything that looks important or wrong.' }
+    return @{ role = 'user'; parts = @(@{ text = $question }, @{ inlineData = @{ mimeType = $shot.mime; data = $shot.data } }) }
+}
+
 # ---------- start ----------
 try { $Host.UI.RawUI.WindowTitle = 'San Chat' } catch {}
+if (Test-SanGreetingDue $cfg) { Start-SanWeather $cfg }   # fetch while the intro plays
 
 $factCount = if ($cfg.memory) { (Get-MemoryFacts).Count } else { 0 }
 Show-Intro $cfg $factCount
 Show-Banner $cfg $factCount
 
-if (-not $cfg.api_key) {
+if (Test-SanKeyLocked $cfg) {
+    if (-not (Unlock-SanApiKey $cfg)) { Write-Host '  Still locked. Bye!' -ForegroundColor Yellow; Start-Sleep 2; exit }
+    Show-Banner $cfg $factCount
+} elseif (-not $cfg.api_key) {
     $cfg.api_key = Read-ApiKey
     if (-not $cfg.api_key) { Write-Host '  No key entered. Bye!' -ForegroundColor Yellow; Start-Sleep 2; exit }
     Save-SanConfig $cfg
     Show-Banner $cfg $factCount
+    Write-Dim 'tip: type /lock to protect the key with a passphrase, in case you lose the drive.'
 }
 
 $history = New-Object System.Collections.ArrayList
@@ -81,11 +108,49 @@ while ($true) {
         if ($f) { Write-Dim "saved: $f" } else { Write-Dim 'nothing to save yet' }
         Write-Host ''; continue
     }
-    if ($msg -eq '/key') {
-        $k = Read-ApiKey
-        if ($k) { $cfg.api_key = $k; Save-SanConfig $cfg; Write-Dim 'key saved.' }
+    if ($msg -eq '/key') { Set-SanApiKey $cfg; Write-Host ''; continue }
+    if ($msg -eq '/lock') { Lock-SanApiKey $cfg; Write-Host ''; continue }
+    if ($msg -eq '/lock off') { Unlock-SanApiKeyForGood $cfg; Write-Host ''; continue }
+    if ($msg -eq '/forgetpc') { Remove-SanPcTrust $cfg; Write-Host ''; continue }
+    if ($msg -eq '/undo') {
+        $gone = Remove-LastExchange $history
+        if ($gone) { Save-RecentTurns $cfg $history; $t = Get-SanPartText $gone; if ($t.Length -gt 60) { $t = $t.Substring(0, 57) + '...' }; Write-Dim "removed: $t" }
+        else { Write-Dim 'nothing to undo' }
         Write-Host ''; continue
     }
+    if ($msg -eq '/retry') {
+        $gone = Remove-LastExchange $history
+        if (-not $gone) { Write-Dim 'nothing to retry yet'; Write-Host ''; continue }
+        Write-Dim 'asking again...'
+        Send-SanMessage $cfg $history $gone
+        Write-Host ''; continue
+    }
+    if ($msg -match '^/copy(\s+(code))?$') { Copy-SanReply $history $Matches[2]; Write-Host ''; continue }
+    if ($msg -match '^/(snip|screen)(\s+(.*))?$') {
+        $area = if ($Matches[1] -eq 'snip') { 'region' } else { 'screen' }
+        $q = $Matches[3]
+        if ($area -eq 'region') { Write-Dim 'drag a box around what you mean (Esc cancels)' }
+        $shot = Get-SanScreenshot 'all' -area $area
+        if ($shot.error) { Write-Dim $shot.error; Write-Host ''; continue }
+        Write-Dim ('[captured {0}, {1}x{2}]' -f $shot.what, $shot.width, $shot.height)
+        Send-SanMessage $cfg $history (New-SanImageTurn $shot $q)
+        Write-Host ''; continue
+    }
+    if ($msg -eq '/talk') {
+        Stop-SanSpeech
+        $rec = Read-SanVoice
+        if ($rec) {
+            Write-Dim ('[voice message, {0} s]' -f $rec.seconds)
+            Send-SanMessage $cfg $history (New-SanVoiceTurn $rec)
+        }
+        Write-Host ''; continue
+    }
+    if ($msg -match '^/voice(\s+(.*))?$') { Set-SanVoice $cfg $Matches[2]; Write-Host ''; continue }
+    if ($msg -eq '/theme') { Select-SanTheme $cfg (Get-MemoryFacts).Count; Write-Host ''; continue }
+    if ($msg -eq '/update') { Invoke-SanUpdate $cfg; Write-Host ''; continue }
+    if ($msg -eq '/cleanup') { Invoke-SanCleanup; Write-Host ''; continue }
+    if ($msg -eq '/wifi') { foreach ($l in ((Get-SanWifiText -SpeedTest) -split "`n")) { Write-Dim $l }; Write-Host ''; continue }
+    if ($msg -eq '/top') { Write-Dim 'measuring for a second...'; foreach ($l in ((Get-SanTopText) -split "`n")) { Write-Dim $l }; Write-Dim 'ask me to close one, e.g. "close spotify"'; Write-Host ''; continue }
     if ($msg -match '^/(auto|fast|smart)$') { Set-SanMode $cfg $Matches[1]; Write-Host ''; continue }
     if ($msg -eq '/usage') { Show-SanUsage $cfg; Write-Host ''; continue }
     if ($msg -match '^/city(\s+(.*))?$') { Set-SanCity $cfg $Matches[2]; Write-Host ''; continue }
@@ -101,20 +166,11 @@ while ($true) {
     }
     if ($msg.StartsWith('/')) { Write-Dim 'unknown command, try /help'; Write-Host ''; continue }
 
-    $mark = $history.Count
-    [void]$history.Add(@{ role = 'user'; parts = @(@{ text = $msg }) })
-    Write-Host ''
-    $r = Invoke-SanTurn $cfg $history
-    if ($r.ok) {
-        Save-RecentTurns $cfg $history
-    } else {
-        # drop the unanswered turn (and any half-done tool steps) so you can retry
-        $history.RemoveRange($mark, $history.Count - $mark)
-        Write-Wrapped $r.error ([ConsoleColor]::Red)
-    }
+    Send-SanMessage $cfg $history @{ role = 'user'; parts = @(@{ text = $msg }) }
     Write-Host ''
 }
 
 if ($cfg.save_history) { $f = Save-Transcript $cfg $history; if ($f) { Write-Dim "saved: $f" } }
 Write-Host ('  {0}: later!' -f $cfg.bot_name) -ForegroundColor $BotColor
+Invoke-SanSpeech $cfg 'Later!'
 Start-Sleep -Milliseconds 800
