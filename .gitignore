@@ -1,6 +1,9 @@
 # Personal data that lives on the drive - never commit
-drive/EJChat/config.json
-drive/EJChat/memory/
-drive/EJChat/history/
-drive/EJChat/notes.txt
-drive/EJChat/watcher.json
+drive/SanChat/config.json
+drive/SanChat/memory/
+drive/SanChat/history/
+drive/SanChat/notes.txt
+drive/SanChat/watcher.json
+drive/SanChat/.speedtest*
+drive/README-IF-FOUND.txt
+drive/EJChat*/
