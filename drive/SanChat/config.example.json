@@ -12,6 +12,7 @@
   "save_history": false,
   "intro": true,
   "typing_ms": 6,
+  "show_model": true,
   "memory": true,
   "recent_turns": 10,
   "tools": true,

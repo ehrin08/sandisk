@@ -34,7 +34,7 @@ function Get-SanConfig {
         save_history = $false; intro = $true; typing_ms = 6; memory = $true; recent_turns = 10; tools = $true
         cmd_timeout = 60; fallback_models = @('gemini-3-flash-preview', 'gemini-2.5-flash')
         fast_model = 'gemini-flash-lite-latest'; auto_model = $true; greeting = $true; weather_city = ''; owner = $null
-        theme = 'default'; voice = $false; voice_name = ''; update_repo = 'ehrin08/sandisk'; update_branch = 'master'
+        theme = 'default'; voice = $false; voice_name = ''; show_model = $true; update_repo = 'ehrin08/sandisk'; update_branch = 'master'
     }
     foreach ($k in $defaults.Keys) {
         if (-not ($cfg.PSObject.Properties.Name -contains $k)) {

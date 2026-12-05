@@ -134,8 +134,16 @@ function Invoke-GeminiStream($cfg, $history, [string]$systemText, $toolDecls, [s
                     if (-not $started) {
                         Clear-Spinner $label
                         if (-not $script:HeaderShown) {
-                            $tag = if ($model -eq $cfg.fast_model -and $model -ne $cfg.model) { ' (fast)' } else { '' }
-                            Write-Host ('{0}{1}:' -f $cfg.bot_name, $tag) -ForegroundColor $BotColor
+                            $isFast = ($model -eq $cfg.fast_model -and $model -ne $cfg.model)
+                            if ($cfg.show_model) {
+                                # name the model that actually answered (after any fallback)
+                                $tag = if ($isFast) { ', fast' } elseif ($model -ne $cfg.model) { ', backup' } else { '' }
+                                Write-Host -NoNewline ('{0}:' -f $cfg.bot_name) -ForegroundColor $BotColor
+                                Write-Host (' [{0}{1}]' -f $model, $tag) -ForegroundColor DarkGray
+                            } else {
+                                $tag = if ($isFast) { ' (fast)' } else { '' }
+                                Write-Host ('{0}{1}:' -f $cfg.bot_name, $tag) -ForegroundColor $BotColor
+                            }
                             $script:HeaderShown = $true
                         }
                         Start-Stream $BotColor ([int]$cfg.typing_ms)
