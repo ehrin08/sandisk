@@ -34,6 +34,7 @@ $script:SanCommands = @(
     @{ name = '/update';  args = '';    usage = '/update';         desc = 'get the newest San from GitHub' },
     @{ name = '/health';  args = '';    usage = '/health';         desc = 'drive space and speed test' },
     @{ name = '/whereabouts'; args = ''; usage = '/whereabouts';   desc = 'PCs this drive has been used on' },
+    @{ name = '/pcname';  args = 'req'; usage = '/pcname <name>';  desc = 'name this PC so San greets it by name' },
     @{ name = '/owner';   args = '';    usage = '/owner';          desc = 'set the lost-and-found card on the drive' },
     @{ name = '/exit';    args = '';    usage = '/exit';           desc = 'close the chat' }
 )

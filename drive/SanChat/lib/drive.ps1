@@ -6,32 +6,123 @@ function Get-SanDriveInfo {
     try { return (New-Object System.IO.DriveInfo ($DriveRoot.Substring(0, 1))) } catch { return $null }
 }
 
-# ---------- whereabouts ----------
+# ---------- whereabouts / PC recognition ----------
+$script:SanPc = $null   # this PC's record, set by Write-SanWhereabouts
+
+# Stable id for this PC + Windows user: hash of the Windows MachineGuid (survives renaming the PC).
+# Only the hash is stored on the drive. Falls back to the computer name if the registry can't be read.
+function Get-SanPcId {
+    $src = $null
+    try { $src = [string](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Cryptography' -Name MachineGuid -ErrorAction Stop).MachineGuid } catch {}
+    if (-not $src) { $src = [string]$env:COMPUTERNAME }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { $h = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(('{0}|{1}' -f $src, $env:USERNAME).ToLowerInvariant())) } finally { $sha.Dispose() }
+    return ('pc-' + (-join ($h[0..7] | ForEach-Object { $_.ToString('x2') })))
+}
+
+function ConvertFrom-SanStamp($s) {
+    try { return [datetime]::Parse([string]$s, $null, [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime() } catch { return $null }
+}
+
+# "earlier today", "yesterday", "3 days ago", "2 months ago"
+function Format-SanAgo($when) {
+    if (-not $when) { return 'a while ago' }
+    $days = ((Get-Date).Date - $when.Date).Days
+    if ($days -le 0) { return 'earlier today' }
+    if ($days -eq 1) { return 'yesterday' }
+    if ($days -lt 14) { return "$days days ago" }
+    if ($days -lt 60) { return ('{0} weeks ago' -f [Math]::Floor($days / 7)) }
+    if ($days -lt 730) { return ('{0} months ago' -f [Math]::Floor($days / 30)) }
+    return ('{0} years ago' -f [Math]::Floor($days / 365))
+}
+
+# This PC's entry from whereabouts.json (adopting an old "PC|USER" entry), or $null. Read-only.
+function Find-SanPcEntry($w, [string]$id) {
+    if ($w.ContainsKey($id)) { return @{ key = $id; entry = $w[$id] } }
+    $old = '{0}|{1}' -f $env:COMPUTERNAME, $env:USERNAME
+    if ($w.ContainsKey($old)) { return @{ key = $old; entry = $w[$old] } }
+    return $null
+}
+
+function New-SanPcRecord([string]$id, $e, [bool]$isNew, $prevLast) {
+    return @{ id = $id; pc = [string]$e.pc; user = [string]$e.user; name = [string]$e.name; visits = [int]$e.visits
+              first = (ConvertFrom-SanStamp $e.first); prevLast = $prevLast; isNew = $isNew }
+}
+
+# Counts this visit and returns this PC's record (also kept in $script:SanPc).
 function Write-SanWhereabouts {
     try {
         $w = Read-JsonObject $WherePath
-        $key = '{0}|{1}' -f $env:COMPUTERNAME, $env:USERNAME
+        $id = Get-SanPcId
         $now = (Get-Date).ToString('o')
-        if ($w.ContainsKey($key)) {
-            $w[$key].last = $now
-            $w[$key].visits = [int]$w[$key].visits + 1
+        $found = Find-SanPcEntry $w $id
+        if ($found) {
+            $e = $found.entry
+            if ($found.key -ne $id) { $w.Remove($found.key); $w[$id] = $e }   # move an old-style entry to the new id
+            $prev = ConvertFrom-SanStamp $e.last
+            $e.pc = $env:COMPUTERNAME
+            $e.last = $now
+            $e.visits = [int]$e.visits + 1
+            $isNew = $false
         } else {
-            $w[$key] = @{ pc = $env:COMPUTERNAME; user = $env:USERNAME; first = $now; last = $now; visits = 1 }
+            $e = @{ pc = $env:COMPUTERNAME; user = $env:USERNAME; name = ''; first = $now; last = $now; visits = 1 }
+            $w[$id] = $e
+            $prev = $null
+            $isNew = $true
         }
         Write-JsonObject $WherePath $w
-    } catch {}   # never block the chat over this
+        $script:SanPc = New-SanPcRecord $id $e $isNew $prev
+    } catch { $script:SanPc = $null }   # never block the chat over this
+    return $script:SanPc
+}
+
+# This PC's record without counting a visit (for ask.ps1 and the system prompt).
+function Get-SanPcInfo {
+    if ($script:SanPc) { return $script:SanPc }
+    try {
+        $id = Get-SanPcId
+        $found = Find-SanPcEntry (Read-JsonObject $WherePath) $id
+        if (-not $found) { return $null }
+        return (New-SanPcRecord $id $found.entry $false (ConvertFrom-SanStamp $found.entry.last))
+    } catch { return $null }
+}
+
+function Get-SanPcLabel($pc) {
+    if ($pc -and $pc.name) { return $pc.name }
+    if ($pc -and $pc.pc) { return $pc.pc }
+    return [string]$env:COMPUTERNAME
+}
+
+function Set-SanPcName([string]$name) {
+    $name = ($name -replace '\s+', ' ').Trim()
+    if ($name.Length -gt 40) { $name = $name.Substring(0, 40) }
+    $w = Read-JsonObject $WherePath
+    $id = Get-SanPcId
+    $found = Find-SanPcEntry $w $id
+    if (-not $found) { [void](Write-SanWhereabouts); $w = Read-JsonObject $WherePath; $found = Find-SanPcEntry $w $id }
+    if (-not $found) { return $false }
+    $e = $found.entry
+    if ($found.key -ne $id) { $w.Remove($found.key); $w[$id] = $e }
+    $e.name = $name
+    Write-JsonObject $WherePath $w
+    if ($script:SanPc) { $script:SanPc.name = $name }
+    return $true
 }
 
 function Show-SanWhereabouts {
     $w = Read-JsonObject $WherePath
     if ($w.Count -eq 0) { Write-Dim 'No visits recorded yet.'; return }
-    $fmt = { param($s) [datetime]::Parse([string]$s, $null, [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime() }
+    $id = Get-SanPcId
+    $old = '{0}|{1}' -f $env:COMPUTERNAME, $env:USERNAME
     Write-Dim 'PCs this drive has opened San Chat on:'
-    $rows = $w.Values | Sort-Object { & $fmt $_.last } -Descending
-    foreach ($r in $rows) {
-        $here = if ($r.pc -eq $env:COMPUTERNAME -and $r.user -eq $env:USERNAME) { '  <- this PC' } else { '' }
-        Write-Dim ('  {0,-18} {1,-14} {2,4} visits   first {3}   last {4}{5}' -f $r.pc, $r.user, $r.visits,
-            (& $fmt $r.first).ToString('MMM d yyyy'), (& $fmt $r.last).ToString('MMM d, h:mm tt'), $here)
+    $rows = $w.GetEnumerator() | Sort-Object { ConvertFrom-SanStamp $_.Value.last } -Descending
+    foreach ($kv in $rows) {
+        $r = $kv.Value
+        $here = if ($kv.Key -eq $id -or $kv.Key -eq $old) { '  <- this PC' } else { '' }
+        $label = if ($r.name) { '{0} ({1})' -f $r.name, $r.pc } else { [string]$r.pc }
+        $first = ConvertFrom-SanStamp $r.first; $last = ConvertFrom-SanStamp $r.last
+        Write-Dim ('  {0,-30} {1,-14} {2,4} visits   first {3}   last {4}{5}' -f $label, $r.user, $r.visits,
+            $(if ($first) { $first.ToString('MMM d yyyy') } else { '?' }), $(if ($last) { $last.ToString('MMM d, h:mm tt') } else { '?' }), $here)
     }
 }
 

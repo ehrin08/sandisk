@@ -92,6 +92,16 @@ function Get-SystemText($cfg) {
     if ($cfg.tools) {
         $s += "`nYou have tools to act on this PC: open websites, apps and files, list and read files on the San flash drive, check system info, save notes, look at the screen (whole screen, one window, or a region the user drags), check Wi-Fi and what's using the CPU, close apps, scan for space to free, and run shell commands (PowerShell or cmd) after the user approves them. After running a command, briefly explain what the output means. Use them only when the user asks for something they help with. Opening things asks the user to confirm first; if they decline, just roll with it."
     }
+    $pc = if (Get-Command Get-SanPcInfo -ErrorAction SilentlyContinue) { Get-SanPcInfo } else { $null }
+    if ($pc -and $pc.isNew) {
+        $s += "`nThis is the first time San has run on this PC ($($pc.pc))."
+    } elseif ($pc) {
+        $nm = if ($pc.name) { "`"$($pc.name)`" ($($pc.pc), Windows user $($pc.user))" } else { "$($pc.pc) (Windows user $($pc.user))" }
+        $s += "`nYou are running on the user's PC $nm. San has been used here $($pc.visits) times"
+        if ($pc.first) { $s += "; first on " + $pc.first.ToString('MMM d yyyy') }
+        if ($pc.prevLast) { $s += ", previous visit " + $pc.prevLast.ToString('MMM d yyyy') }
+        $s += '.'
+    }
     if ($cfg.memory) {
         $s += "`nWhen the user shares something lasting about themselves (their name, likes, goals, projects), call remember with a short fact. Don't announce every memory."
         $facts = Get-MemoryFacts

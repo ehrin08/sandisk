@@ -74,6 +74,29 @@ function Show-SanGreeting($cfg, [switch]$Force) {
     return $true
 }
 
+# One line about the PC: asks a new PC's name, greets a familiar one by name.
+function Show-SanPcWelcome($cfg, $pc) {
+    if (-not $pc) { return }
+    if ($pc.isNew) {
+        Write-Wrapped ('First time on this PC ({0}). What should I call it? (Enter to skip)' -f $pc.pc) $BotColor
+        $name = ''
+        if (Test-InteractiveConsole) { try { $name = ([string](Read-Host '  name')).Trim() } catch { $name = '' } }
+        if ($name -and (Set-SanPcName $name)) { Write-Dim ('Got it, I''ll remember "{0}".' -f $pc.name) }
+        else { Write-Dim 'ok. /pcname <name> names it later.' }
+        return
+    }
+    $label = Get-SanPcLabel $pc
+    $your = if ($pc.name) { 'your ' } else { '' }
+    Write-Wrapped ('Back on {0}{1}: visit #{2}, last here {3}.' -f $your, $label, $pc.visits, (Format-SanAgo $pc.prevLast)) $BotColor
+}
+
+function Set-SanPcNameCommand([string]$name) {
+    $name = ([string]$name).Trim()
+    if (-not $name) { Write-Dim ('usage: /pcname <name>   (now: {0})' -f (Get-SanPcLabel (Get-SanPcInfo))); return }
+    if (Set-SanPcName $name) { Write-Dim ('ok, this PC is "{0}" now.' -f (Get-SanPcLabel (Get-SanPcInfo))) }
+    else { Write-Dim "couldn't save the name." }
+}
+
 function Set-SanCity($cfg, [string]$city) {
     $city = ([string]$city).Trim()
     if (-not $city) { Write-Dim ('usage: /city <name>   (now: {0})' -f $(if ($cfg.weather_city) { $cfg.weather_city } else { 'not set' })); return }

@@ -63,9 +63,11 @@ if (Test-SanKeyLocked $cfg) {
 $history = New-Object System.Collections.ArrayList
 foreach ($t in (Get-RecentTurns $cfg)) { [void]$history.Add($t) }
 
-Write-SanWhereabouts
+$pc = Write-SanWhereabouts
 $spaceWarn = Get-SanSpaceWarning
 if ($spaceWarn) { Write-Host ('  ' + $spaceWarn) -ForegroundColor Yellow }
+
+Show-SanPcWelcome $cfg $pc
 
 if (Show-SanGreeting $cfg) {
     # first start today: the greeting replaces the welcome line
@@ -157,6 +159,7 @@ while ($true) {
     if ($msg -eq '/today') { [void](Show-SanGreeting $cfg -Force); Write-Host ''; continue }
     if ($msg -eq '/health') { Show-SanHealth; Write-Host ''; continue }
     if ($msg -eq '/whereabouts') { Show-SanWhereabouts; Write-Host ''; continue }
+    if ($msg -match '^/pcname(\s+(.*))?$') { Set-SanPcNameCommand $Matches[2]; Write-Host ''; continue }
     if ($msg -eq '/owner') { Set-SanOwner $cfg; Write-Host ''; continue }
     if ($msg -match '^/model(\s+(\S+))?$') { Invoke-SanModelSwitch $cfg $Matches[2]; Write-Host ''; continue }
     if ($msg -match '^/cmd(\s+(.*))?$') {
