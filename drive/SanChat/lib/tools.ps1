@@ -38,10 +38,17 @@ function Get-ToolDeclarations($cfg) {
         [void]$list.Add((New-ToolDecl 'wifi_info' 'Wi-Fi network, signal, link speed and ping times. Set speed_test=true to also measure download speed (takes ~10 s).' @{ speed_test = @{ type = 'boolean'; description = 'Also run a ~10 s download speed test' } } $null))
         [void]$list.Add((New-ToolDecl 'wifi_password' 'Show the saved password of a Wi-Fi network on this PC (the current one if no name). The user must approve it.' @{ name = (& $str 'Wi-Fi network name; empty for the current one') } $null))
         [void]$list.Add((New-ToolDecl 'top_processes' 'Which apps are using the most CPU and memory right now.' $null $null))
+        [void]$list.Add((New-ToolDecl 'set_reminder' ('Set a reminder for the user. Work out the exact local date and time from the current time in your instructions. ' +
+            'It pops up in San when due (or as a Windows notification while San is closed and the drive is plugged in).') `
+            @{ when = (& $str 'Local date and time, ISO 8601, e.g. 2026-12-05T17:00'); text = (& $str 'What to remind them about, short') } @('when', 'text')))
+        [void]$list.Add((New-ToolDecl 'list_reminders' 'List the reminders that are set, numbered.' $null $null))
+        [void]$list.Add((New-ToolDecl 'cancel_reminder' 'Cancel a reminder by its number from list_reminders, or by words from its text.' @{ which = (& $str 'Number or part of the text') } @('which')))
         [void]$list.Add((New-ToolDecl 'close_app' 'Close an app by name (e.g. chrome, spotify). Windows system processes are refused. The user must approve it.' @{ name = (& $str 'App or process name') } @('name')))
     }
     if ($cfg.memory) {
         [void]$list.Add((New-ToolDecl 'remember' 'Save a short lasting fact about the user so you remember it in future chats.' @{ fact = (& $str 'e.g. "Name is Alex" or "Likes architecture"') } @('fact')))
+        [void]$list.Add((New-ToolDecl 'pc_note' ('Save a short note about THIS PC only (not about the user), shown when San is back on this PC. ' +
+            'e.g. "printer is the HP on the 2nd floor", "Wi-Fi here drops often", "use the Guest account".') @{ note = (& $str 'The note') } @('note')))
     }
     if ($list.Count -eq 0) { return $null }
     return ,$list.ToArray()
@@ -255,6 +262,10 @@ function Invoke-SanTool($cfg, [string]$name, $a) {
                 $r = Add-MemoryFact ([string]$a.fact)
                 return @{ result = $r }
             }
+            'pc_note' { return @{ result = (Add-SanPcNote ([string]$a.note)) } }
+            'set_reminder' { return (Add-SanReminder ([string]$a.when) ([string]$a.text)) }
+            'list_reminders' { return @{ result = (Get-SanRemindersText) } }
+            'cancel_reminder' { return (Remove-SanReminder ([string]$a.which)) }
             default { return @{ error = "unknown tool $name" } }
         }
     } catch {

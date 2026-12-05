@@ -16,14 +16,14 @@ function Get-SanMac([byte[]]$macKey, [byte[]]$iv, [byte[]]$data) {
     try { return ,$h.ComputeHash([byte[]]($iv + $data)) } finally { $h.Dispose() }
 }
 
-function Protect-SanSecret([string]$plain, [string]$pass) {
+# Encrypts bytes with a passphrase; returns @{ v; salt; iv; data; mac } (base64 strings).
+function Protect-SanBytes([byte[]]$in, [string]$pass) {
     $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
     $salt = New-Object byte[] 16; $rng.GetBytes($salt)
     $km = Get-SanKeyMaterial $pass $salt
     $aes = [System.Security.Cryptography.Aes]::Create()
     try {
         $aes.Key = [byte[]]$km[0..31]; $aes.GenerateIV()
-        $in = [Text.Encoding]::UTF8.GetBytes($plain)
         $enc = $aes.CreateEncryptor().TransformFinalBlock($in, 0, $in.Length)
         $mac = Get-SanMac ([byte[]]$km[32..63]) $aes.IV $enc
         return [pscustomobject]@{ v = 1; salt = [Convert]::ToBase64String($salt); iv = [Convert]::ToBase64String($aes.IV)
@@ -31,21 +31,31 @@ function Protect-SanSecret([string]$plain, [string]$pass) {
     } finally { $aes.Dispose(); $rng.Dispose() }
 }
 
-# The plain secret, or $null if the passphrase is wrong or the data was changed.
-function Unprotect-SanSecret($box, [string]$pass) {
+# The plain bytes, or $null if the passphrase is wrong or the data was changed.
+function Unprotect-SanBytes($box, [string]$pass) {
     try {
         $salt = [Convert]::FromBase64String($box.salt); $iv = [Convert]::FromBase64String($box.iv)
         $data = [Convert]::FromBase64String($box.data); $mac = [Convert]::FromBase64String($box.mac)
         $km = Get-SanKeyMaterial $pass $salt
         $check = Get-SanMac ([byte[]]$km[32..63]) $iv $data
+        if ($mac.Length -ne 32) { return $null }
         $diff = 0; for ($i = 0; $i -lt 32; $i++) { $diff = $diff -bor ($check[$i] -bxor $mac[$i]) }   # constant-time compare
-        if ($mac.Length -ne 32 -or $diff -ne 0) { return $null }
+        if ($diff -ne 0) { return $null }
         $aes = [System.Security.Cryptography.Aes]::Create()
         try {
             $aes.Key = [byte[]]$km[0..31]; $aes.IV = $iv
-            return [Text.Encoding]::UTF8.GetString($aes.CreateDecryptor().TransformFinalBlock($data, 0, $data.Length))
+            return ,$aes.CreateDecryptor().TransformFinalBlock($data, 0, $data.Length)
         } finally { $aes.Dispose() }
     } catch { return $null }
+}
+
+function Protect-SanSecret([string]$plain, [string]$pass) { return (Protect-SanBytes ([Text.Encoding]::UTF8.GetBytes($plain)) $pass) }
+
+# The plain secret, or $null if the passphrase is wrong or the data was changed.
+function Unprotect-SanSecret($box, [string]$pass) {
+    $b = Unprotect-SanBytes $box $pass
+    if ($null -eq $b) { return $null }
+    return [Text.Encoding]::UTF8.GetString($b)
 }
 
 # ---------- remember this PC (DPAPI) ----------

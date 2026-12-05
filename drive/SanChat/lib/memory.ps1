@@ -103,6 +103,13 @@ function Get-SystemText($cfg) {
         if ($pc.prevLast) { $s += ", previous visit " + $pc.prevLast.ToString('MMM d yyyy') }
         $s += '.'
     }
+    if ($pc -and @($pc.notes).Count -gt 0) {
+        $s += "`nNotes about this PC: " + (@($pc.notes) -join '; ') + '. Use them when they are relevant.'
+    }
+    if (Get-Command Get-SanPendingReminders -ErrorAction SilentlyContinue) {
+        $rem = Get-SanPendingReminders; $rem = @($rem | Select-Object -First 5)
+        if ($rem.Count -gt 0) { $s += "`nReminders set: " + (($rem | ForEach-Object { '{0} at {1}' -f $_.text, $_.due.ToString('ddd MMM d h:mm tt') }) -join '; ') + '.' }
+    }
     if ($pc -and $pc.owner -eq 'borrowed') {
         $s += "`nThis PC is borrowed, shared or public, not the user's own. Don't suggest saving passwords, logins or files on it, and point out anything that would leave a trace on it."
     }

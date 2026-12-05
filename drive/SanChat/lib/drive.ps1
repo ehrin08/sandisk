@@ -45,7 +45,7 @@ function Find-SanPcEntry($w, [string]$id) {
 }
 
 function New-SanPcRecord([string]$id, $e, [bool]$isNew, $prevLast) {
-    return @{ id = $id; pc = [string]$e.pc; user = [string]$e.user; name = [string]$e.name; owner = [string]$e.owner; visits = [int]$e.visits
+    return @{ id = $id; pc = [string]$e.pc; user = [string]$e.user; name = [string]$e.name; owner = [string]$e.owner; notes = @($e.notes | Where-Object { $_ }); visits = [int]$e.visits
               first = (ConvertFrom-SanStamp $e.first); prevLast = $prevLast; isNew = $isNew }
 }
 
@@ -94,7 +94,7 @@ function Get-SanPcLabel($pc) {
 }
 
 # Saves one field (name, owner) on this PC's entry. Returns $false if it couldn't.
-function Set-SanPcField([string]$field, [string]$value) {
+function Set-SanPcField([string]$field, $value) {
     try {
         $w = Read-JsonObject $WherePath
         $id = Get-SanPcId
@@ -114,6 +114,36 @@ function Set-SanPcName([string]$name) {
     $name = ($name -replace '\s+', ' ').Trim()
     if ($name.Length -gt 40) { $name = $name.Substring(0, 40) }
     return (Set-SanPcField 'name' $name)
+}
+
+# ---------- notes about this PC ("the printer is on the 2nd floor") ----------
+function Get-SanPcNotes { $pc = Get-SanPcInfo; if (-not $pc) { return ,@() }; return ,@($pc.notes | Where-Object { $_ }) }
+
+function Add-SanPcNote([string]$note) {
+    $note = ($note -replace '\s+', ' ').Trim()
+    if (-not $note) { return 'nothing to note' }
+    if ($note.Length -gt 150) { $note = $note.Substring(0, 150) }
+    $notes = New-Object System.Collections.ArrayList
+    foreach ($n in (Get-SanPcNotes)) { [void]$notes.Add([string]$n) }
+    foreach ($n in $notes) { if ($n -ieq $note) { return 'already noted' } }
+    [void]$notes.Add($note)
+    while ($notes.Count -gt 10) { $notes.RemoveAt(0) }
+    if (Set-SanPcField 'notes' @($notes)) { return ('noted for {0}' -f (Get-SanPcLabel (Get-SanPcInfo))) }
+    return "couldn't save the note"
+}
+
+function Invoke-SanPcNoteCommand([string]$arg) {
+    $arg = ([string]$arg).Trim()
+    if ($arg -eq 'clear') {
+        if (Set-SanPcField 'notes' @()) { Write-Dim 'notes for this PC cleared.' } else { Write-Dim "couldn't clear them." }
+        return
+    }
+    if ($arg) { Write-Dim (Add-SanPcNote $arg); return }
+    $notes = Get-SanPcNotes
+    if ($notes.Count -eq 0) { Write-Dim 'no notes for this PC yet. /pcnote <text> adds one, or just tell me ("remember the printer here is upstairs").'; return }
+    Write-Dim ('notes for {0}:' -f (Get-SanPcLabel (Get-SanPcInfo)))
+    foreach ($n in $notes) { Write-Dim ('- ' + $n) }
+    Write-Dim '/pcnote clear removes them.'
 }
 
 # ---------- borrowed PCs: leave nothing behind ----------

@@ -35,6 +35,10 @@ $script:SanCommands = @(
     @{ name = '/health';  args = '';    usage = '/health';         desc = 'drive space and speed test' },
     @{ name = '/whereabouts'; args = ''; usage = '/whereabouts';   desc = 'PCs this drive has been used on' },
     @{ name = '/pcname';  args = 'req'; usage = '/pcname <name>';  desc = 'name this PC so San greets it by name' },
+    @{ name = '/pcnote';  args = 'opt'; usage = '/pcnote [text|clear]'; desc = 'notes about this PC, shown when you are back on it' },
+    @{ name = '/reminders'; args = 'opt'; usage = '/reminders [cancel n]'; desc = 'your reminders (say "remind me at 5pm to ..." to add)' },
+    @{ name = '/backup';  args = 'opt'; usage = '/backup [folder]'; desc = 'encrypted backup of San''s memory, notes and settings' },
+    @{ name = '/restore'; args = 'opt'; usage = '/restore [file]'; desc = 'bring back a backup (e.g. onto a new stick)' },
     @{ name = '/borrowed'; args = 'opt'; usage = '/borrowed [on|off]'; desc = 'mark this PC as borrowed: San leaves nothing behind' },
     @{ name = '/owner';   args = '';    usage = '/owner';          desc = 'set the lost-and-found card on the drive' },
     @{ name = '/exit';    args = '';    usage = '/exit';           desc = 'close the chat' }
@@ -44,7 +48,7 @@ $script:InputHistory = New-Object System.Collections.ArrayList
 $script:PanelRows = 0                                   # blank rows reserved under the anchor row
 $script:ReadKeyFn      = { [Console]::ReadKey($true) }  # swappable for tests
 $script:KeyAvailableFn = { [Console]::KeyAvailable }
-$script:IdleCheckFn    = $null   # run ~once a second while waiting for a key; returning $false ends the read (drive unplugged)
+$script:IdleCheckFn    = $null   # run ~once a second while waiting for a key; a returned signal string ends the read
 
 function Test-InteractiveConsole {
     try { return (-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) } catch { return $false }
@@ -134,9 +138,13 @@ function Read-SanInput([string]$prompt, [ConsoleColor]$color) {
         if ($script:IdleCheckFn) {
             $tick = 0
             while (-not (& $script:KeyAvailableFn)) {
-                if (($tick++ % 10) -eq 0 -and -not (& $script:IdleCheckFn)) {
-                    Hide-Panel $anchorTop; Set-CursorShown $true; Write-Host ''
-                    return $script:SanUnplugged
+                if (($tick++ % 10) -eq 0) {
+                    $sig = & $script:IdleCheckFn
+                    # unplugged: stop now; anything else (a reminder): only when nothing is typed yet
+                    if ($sig -and ($sig -eq $script:SanUnplugged -or $sb.Length -eq 0)) {
+                        Hide-Panel $anchorTop; Set-CursorShown $true; Write-Host ''
+                        return $sig
+                    }
                 }
                 Start-Sleep -Milliseconds 100
             }

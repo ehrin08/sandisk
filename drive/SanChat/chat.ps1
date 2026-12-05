@@ -53,6 +53,7 @@ if (-not $Resume -and (Test-SanOtherWindowPaused)) { exit }
 try { $Host.UI.RawUI.WindowTitle = 'San Chat' } catch {}
 if (-not $Resume -and (Test-SanGreetingDue $cfg)) { Start-SanWeather $cfg }   # fetch while the intro plays
 Initialize-SanPresence
+Enter-SanOpen   # while San is open it shows reminders itself, so the watcher stays quiet
 
 $factCount = if ($cfg.memory) { (Get-MemoryFacts).Count } else { 0 }
 if (-not $Resume) { Show-Intro $cfg $factCount }
@@ -76,6 +77,7 @@ if (Test-SanKeyLocked $cfg) {
 $history = New-Object System.Collections.ArrayList
 foreach ($t in (Get-RecentTurns $cfg)) { [void]$history.Add($t) }
 
+Update-SanWatcher   # an older auto-pop watcher on this PC gets the new one (reminders)
 $spaceWarn = Get-SanSpaceWarning
 if ($spaceWarn) { Write-Host ('  ' + $spaceWarn) -ForegroundColor Yellow }
 
@@ -95,6 +97,7 @@ if (Show-SanGreeting $cfg) {
 }
 Write-Host ''
 }
+if ((Show-SanDueReminders -Missed) -gt 0) { Write-Host '' }   # ones that came due while San was closed
 
 $script:IdleCheckFn = { Update-SanPresence }   # notice the drive being pulled out while waiting for input
 
@@ -102,6 +105,7 @@ $script:IdleCheckFn = { Update-SanPresence }   # notice the drive being pulled o
 while ($true) {
     $msg = Read-SanInput ('{0} > ' -f $cfg.user_name) $UserColor
     if ($null -eq $msg) { break }   # input closed
+    if ($msg -eq $SanReminderSignal) { [void](Show-SanDueReminders); Write-Host ''; continue }
     if ($msg -eq $SanUnplugged) {
         [void](Clear-SanClipboard)   # borrowed PC: don't leave what San copied
         $root = Wait-SanDriveBack
@@ -190,6 +194,16 @@ while ($true) {
     if ($msg -eq '/today') { [void](Show-SanGreeting $cfg -Force); Write-Host ''; continue }
     if ($msg -eq '/health') { Show-SanHealth; Write-Host ''; continue }
     if ($msg -eq '/whereabouts') { Show-SanWhereabouts; Write-Host ''; continue }
+    if ($msg -match '^/pcnote(\s+(.*))?$') { Invoke-SanPcNoteCommand $Matches[2]; Write-Host ''; continue }
+    if ($msg -match '^/reminders?(\s+(.*))?$') { Invoke-SanRemindersCommand $Matches[2]; Write-Host ''; continue }
+    if ($msg -match '^/backup(\s+(.*))?$') { Invoke-SanBackup $cfg $Matches[2]; Write-Host ''; continue }
+    if ($msg -match '^/restore(\s+(.*))?$') {
+        if (Invoke-SanRestore $cfg $Matches[2]) {
+            Write-Host '  Close and reopen San to load the restored memory and settings.' -ForegroundColor Yellow
+            $script:SanRestored = $true; break
+        }
+        Write-Host ''; continue
+    }
     if ($msg -match '^/borrowed(\s+(.*))?$') { Set-SanBorrowedCommand $cfg $Matches[2]; Write-Host ''; continue }
     if ($msg -match '^/pcname(\s+(.*))?$') { Set-SanPcNameCommand $Matches[2]; Write-Host ''; continue }
     if ($msg -eq '/owner') { Set-SanOwner $cfg; Write-Host ''; continue }
@@ -207,7 +221,8 @@ while ($true) {
 
 if ($script:SanRestarted) { exit }   # the restarted San (from the drive's new letter) already said goodbye
 [void](Clear-SanClipboard)          # borrowed PC: don't leave what San copied
-if ($cfg.save_history -and -not $script:SanDriveGone) { try { $f = Save-Transcript $cfg $history; if ($f) { Write-Dim "saved: $f" } } catch {} }
+Close-SanToast
+if ($cfg.save_history -and -not $script:SanDriveGone -and -not $script:SanRestored) { try { $f = Save-Transcript $cfg $history; if ($f) { Write-Dim "saved: $f" } } catch {} }
 Write-Host ('  {0}: later!' -f $cfg.bot_name) -ForegroundColor $BotColor
 Invoke-SanSpeech $cfg 'Later!'
 Start-Sleep -Milliseconds 800

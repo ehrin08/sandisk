@@ -1,6 +1,7 @@
 # San Chat - notices when the flash drive is pulled out, hides the chat and waits for it to come back. ASCII only.
 
 $script:SanUnplugged  = ([string][char]1) + 'unplugged'   # what Read-SanInput returns when the drive goes away
+$script:SanReminderSignal = ([string][char]1) + 'reminder' # ... and when a reminder comes due
 $script:SanVolume     = $null    # @{ serial; label } of the drive San started from
 $script:SanUnsaved    = $false   # the last turn couldn't be saved (drive gone mid-reply)
 $script:SanDriveGone  = $false   # closing without the drive: don't try to write to it
@@ -23,10 +24,13 @@ function Test-SanDriveHere {
     try { return [IO.Directory]::Exists((Join-Path $Here 'lib')) } catch { return $false }
 }
 
+# Run while San waits for input: returns a signal for Read-SanInput, or $null.
 # Also lets go of the "paused" handle once San has been back for a while.
 function Update-SanPresence {
     if ($script:PausedHandle -and (Get-Date) -gt $script:PausedUntil) { $script:PausedHandle.Dispose(); $script:PausedHandle = $null }
-    return (Test-SanDriveHere)
+    if (-not (Test-SanDriveHere)) { return $script:SanUnplugged }
+    if ((Get-Command Test-SanReminderDue -ErrorAction SilentlyContinue) -and (Test-SanReminderDue)) { return $script:SanReminderSignal }
+    return $null
 }
 
 # Where San's folder sits under the drive root, e.g. "SanChat".

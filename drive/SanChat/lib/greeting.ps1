@@ -71,6 +71,10 @@ function Show-SanGreeting($cfg, [switch]$Force) {
         if ($note.Length -gt 90) { $note = $note.Substring(0, 87) + '...' }
         Write-Dim ('last note: ' + $note)
     }
+    $next = Get-SanPendingReminders; $next = @($next | Select-Object -First 1)
+    if ($next.Count) { Write-Dim ('next reminder: {0} - {1}' -f (Format-SanDue $next[0].due), $next[0].text) }
+    $nudge = Get-SanBackupNudge
+    if ($nudge) { Write-Dim $nudge }
     return $true
 }
 
@@ -96,6 +100,12 @@ function Show-SanPcWelcome($cfg, $pc) {
     } else {
         $your = if ($pc.name -and -not $borrowed) { 'your ' } else { '' }
         Write-Wrapped ('Back on {0}{1}: visit #{2}, last here {3}.' -f $your, $label, $pc.visits, (Format-SanAgo $pc.prevLast)) $BotColor
+    }
+    $notes = @($pc.notes | Where-Object { $_ })
+    if (-not $pc.isNew -and $notes.Count -gt 0) {
+        Write-Dim 'notes for this PC:'
+        foreach ($n in ($notes | Select-Object -Last 3)) { Write-Dim ('- ' + $n) }
+        if ($notes.Count -gt 3) { Write-Dim ('({0} more: /pcnote)' -f ($notes.Count - 3)) }
     }
     if ($borrowed) {
         Write-Dim 'borrowed PC: no remembered key, and I clear what I copy when you leave. /borrowed off if it''s yours.'
