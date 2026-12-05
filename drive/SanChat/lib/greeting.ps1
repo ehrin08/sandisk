@@ -74,20 +74,48 @@ function Show-SanGreeting($cfg, [switch]$Force) {
     return $true
 }
 
-# One line about the PC: asks a new PC's name, greets a familiar one by name.
+# New PC: ask its name and whether it's yours. Runs before the key unlock, so a borrowed PC is never offered "remember".
+function Request-SanPcIdentity($cfg, $pc) {
+    if (-not $pc -or -not $pc.isNew -or -not (Test-InteractiveConsole)) { return }
+    Write-Wrapped ('First time on this PC ({0}). What should I call it? (Enter to skip)' -f $pc.pc) $BotColor
+    $name = ''
+    try { $name = ([string](Read-Host '  name')).Trim() } catch { $name = '' }
+    if ($name) { [void](Set-SanPcName $name) }
+    $mine = Confirm-San 'Is this your own PC? (no = borrowed, school or shared: I leave nothing behind)'
+    [void](Set-SanPcOwner $cfg $(if ($mine) { 'mine' } else { 'borrowed' }))
+}
+
+# One line about the PC, shown just above the greeting.
 function Show-SanPcWelcome($cfg, $pc) {
     if (-not $pc) { return }
-    if ($pc.isNew) {
-        Write-Wrapped ('First time on this PC ({0}). What should I call it? (Enter to skip)' -f $pc.pc) $BotColor
-        $name = ''
-        if (Test-InteractiveConsole) { try { $name = ([string](Read-Host '  name')).Trim() } catch { $name = '' } }
-        if ($name -and (Set-SanPcName $name)) { Write-Dim ('Got it, I''ll remember "{0}".' -f $pc.name) }
-        else { Write-Dim 'ok. /pcname <name> names it later.' }
-        return
-    }
     $label = Get-SanPcLabel $pc
-    $your = if ($pc.name) { 'your ' } else { '' }
-    Write-Wrapped ('Back on {0}{1}: visit #{2}, last here {3}.' -f $your, $label, $pc.visits, (Format-SanAgo $pc.prevLast)) $BotColor
+    $borrowed = ($pc.owner -eq 'borrowed')
+    if ($pc.isNew) {
+        if ($pc.name) { Write-Wrapped ('Nice to meet you, {0}.' -f $label) $BotColor }
+        else { Write-Dim 'new PC. /pcname <name> names it.' }
+    } else {
+        $your = if ($pc.name -and -not $borrowed) { 'your ' } else { '' }
+        Write-Wrapped ('Back on {0}{1}: visit #{2}, last here {3}.' -f $your, $label, $pc.visits, (Format-SanAgo $pc.prevLast)) $BotColor
+    }
+    if ($borrowed) {
+        Write-Dim 'borrowed PC: no remembered key, and I clear what I copy when you leave. /borrowed off if it''s yours.'
+        Write-SanBorrowedWarnings
+    }
+}
+
+function Set-SanBorrowedCommand($cfg, [string]$arg) {
+    $arg = ([string]$arg).Trim().ToLower()
+    if (-not $arg) {
+        $state = if (Test-SanBorrowedPc) { 'borrowed' } else { 'yours' }
+        Write-Dim ('this PC counts as {0}. /borrowed on or /borrowed off to change it.' -f $state); return
+    }
+    if ($arg -notin 'on', 'off') { Write-Dim 'usage: /borrowed [on|off]'; return }
+    $owner = if ($arg -eq 'on') { 'borrowed' } else { 'mine' }
+    if (-not (Set-SanPcOwner $cfg $owner)) { Write-Dim "couldn't save that."; return }
+    if ($owner -eq 'borrowed') {
+        Write-Dim 'ok, borrowed PC: I won''t remember the key here and I clear what I copy when you leave.'
+        Write-SanBorrowedWarnings
+    } else { Write-Dim 'ok, this PC is yours.' }
 }
 
 function Set-SanPcNameCommand([string]$name) {

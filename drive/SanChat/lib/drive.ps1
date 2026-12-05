@@ -45,7 +45,7 @@ function Find-SanPcEntry($w, [string]$id) {
 }
 
 function New-SanPcRecord([string]$id, $e, [bool]$isNew, $prevLast) {
-    return @{ id = $id; pc = [string]$e.pc; user = [string]$e.user; name = [string]$e.name; visits = [int]$e.visits
+    return @{ id = $id; pc = [string]$e.pc; user = [string]$e.user; name = [string]$e.name; owner = [string]$e.owner; visits = [int]$e.visits
               first = (ConvertFrom-SanStamp $e.first); prevLast = $prevLast; isNew = $isNew }
 }
 
@@ -93,19 +93,75 @@ function Get-SanPcLabel($pc) {
     return [string]$env:COMPUTERNAME
 }
 
+# Saves one field (name, owner) on this PC's entry. Returns $false if it couldn't.
+function Set-SanPcField([string]$field, [string]$value) {
+    try {
+        $w = Read-JsonObject $WherePath
+        $id = Get-SanPcId
+        $found = Find-SanPcEntry $w $id
+        if (-not $found) { [void](Write-SanWhereabouts); $w = Read-JsonObject $WherePath; $found = Find-SanPcEntry $w $id }
+        if (-not $found) { return $false }
+        $e = $found.entry
+        if ($found.key -ne $id) { $w.Remove($found.key); $w[$id] = $e }
+        $e[$field] = $value
+        Write-JsonObject $WherePath $w
+        if ($script:SanPc) { $script:SanPc[$field] = $value }
+        return $true
+    } catch { return $false }
+}
+
 function Set-SanPcName([string]$name) {
     $name = ($name -replace '\s+', ' ').Trim()
     if ($name.Length -gt 40) { $name = $name.Substring(0, 40) }
-    $w = Read-JsonObject $WherePath
-    $id = Get-SanPcId
-    $found = Find-SanPcEntry $w $id
-    if (-not $found) { [void](Write-SanWhereabouts); $w = Read-JsonObject $WherePath; $found = Find-SanPcEntry $w $id }
-    if (-not $found) { return $false }
-    $e = $found.entry
-    if ($found.key -ne $id) { $w.Remove($found.key); $w[$id] = $e }
-    $e.name = $name
-    Write-JsonObject $WherePath $w
-    if ($script:SanPc) { $script:SanPc.name = $name }
+    return (Set-SanPcField 'name' $name)
+}
+
+# ---------- borrowed PCs: leave nothing behind ----------
+# owner: 'mine', 'borrowed', or '' (PCs from before this existed count as yours)
+function Test-SanBorrowedPc {
+    $pc = Get-SanPcInfo
+    return [bool]($pc -and $pc.owner -eq 'borrowed')
+}
+
+# San's own installs on this PC (auto-pop watcher, the san command), as "how to remove" hints.
+function Get-SanPcInstalls {
+    $base = Join-Path $env:LOCALAPPDATA 'SanChat'
+    $found = @()
+    if (Test-Path (Join-Path $base 'watcher.ps1')) { $found += 'auto-pop (run "Remove auto-pop.bat" in SanChat)' }
+    if (Test-Path (Join-Path $base 'bin')) { $found += 'the san command (run "Remove san command.bat" in SanChat)' }
+    return ,$found
+}
+
+function Write-SanBorrowedWarnings {
+    foreach ($i in (Get-SanPcInstalls)) { Write-Host ('  heads up: {0} is installed on this borrowed PC.' -f $i) -ForegroundColor Yellow }
+}
+
+$script:SanClipText = $null   # the last thing San put on the clipboard
+
+function Set-SanClipboard([string]$text) {
+    Set-Clipboard -Value $text
+    $script:SanClipText = $text
+}
+
+# On a borrowed PC (or with -Always), empty the clipboard if it still holds what San put there.
+function Clear-SanClipboard([switch]$Always) {
+    if (-not $script:SanClipText) { return $false }
+    if (-not $Always -and -not (Test-SanBorrowedPc)) { return $false }
+    try {
+        $now = [string](Get-Clipboard -Raw)
+        if ($now.TrimEnd("`r", "`n") -ne $script:SanClipText.TrimEnd("`r", "`n")) { $script:SanClipText = $null; return $false }
+        Add-Type -AssemblyName System.Windows.Forms
+        [System.Windows.Forms.Clipboard]::Clear()
+        $script:SanClipText = $null
+        return $true
+    } catch { return $false }
+}
+
+function Set-SanPcOwner($cfg, [string]$owner) {
+    if (-not (Set-SanPcField 'owner' $owner)) { return $false }
+    if ($owner -eq 'borrowed' -and (Test-SanKeyLocked $cfg)) {
+        if (Remove-SanPcKey $cfg.api_key_enc) { Write-Dim 'removed the remembered key from this PC.' }
+    }
     return $true
 }
 
@@ -120,6 +176,7 @@ function Show-SanWhereabouts {
         $r = $kv.Value
         $here = if ($kv.Key -eq $id -or $kv.Key -eq $old) { '  <- this PC' } else { '' }
         $label = if ($r.name) { '{0} ({1})' -f $r.name, $r.pc } else { [string]$r.pc }
+        if ($r.owner -eq 'borrowed') { $label += ' [borrowed]' }
         $first = ConvertFrom-SanStamp $r.first; $last = ConvertFrom-SanStamp $r.last
         Write-Dim ('  {0,-30} {1,-14} {2,4} visits   first {3}   last {4}{5}' -f $label, $r.user, $r.visits,
             $(if ($first) { $first.ToString('MMM d yyyy') } else { '?' }), $(if ($last) { $last.ToString('MMM d, h:mm tt') } else { '?' }), $here)

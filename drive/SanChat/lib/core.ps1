@@ -24,6 +24,7 @@ $Utf8NoBom   = New-Object System.Text.UTF8Encoding $false
 . (Join-Path $PSScriptRoot 'capture.ps1')
 . (Join-Path $PSScriptRoot 'voice.ps1')
 . (Join-Path $PSScriptRoot 'pchelp.ps1')
+. (Join-Path $PSScriptRoot 'unplug.ps1')
 
 function Get-SanConfig {
     $path = if (Test-Path $ConfigPath) { $ConfigPath } else { $ExamplePath }

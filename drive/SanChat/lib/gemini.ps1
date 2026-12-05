@@ -183,7 +183,7 @@ function Invoke-SanCommandHelper($cfg, [string]$task) {
     Write-Host ('  ' + $command) -ForegroundColor Yellow
     if ($lines.Count -gt 1) { Write-Wrapped (($lines | Select-Object -Skip 1) -join ' ') ([ConsoleColor]::DarkGray) }
     if ($command -match $RiskyCommand) { Write-Host '  !! careful: this can delete or change things' -ForegroundColor Red }
-    try { Set-Clipboard -Value $command; Write-Dim 'copied to clipboard' } catch {}
+    try { Set-SanClipboard $command; Write-Dim 'copied to clipboard' } catch {}
 }
 
 # Images and voice clips are big: keep only the newest one in the conversation, swap older ones for a note.

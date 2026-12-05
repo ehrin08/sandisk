@@ -1,6 +1,7 @@
 # San Chat v3 - a terminal AI chat that lives on a flash drive.
 # Brain: Google Gemini API. Runs on stock Windows PowerShell 5.1 (no installs).
 # Keep every .ps1 here ASCII-only: PS 5.1 reads BOM-less scripts as ANSI.
+param([switch]$Resume)   # -Resume: restarted after the drive came back at a new letter (no intro, no visit counted)
 
 . (Join-Path $PSScriptRoot 'lib\core.ps1')   # paths, config ($cfg), colors, all libs
 
@@ -25,9 +26,14 @@ function Send-SanMessage($cfg, $history, $turn) {
     $mark = $history.Count
     [void]$history.Add($turn)
     Write-Host ''
-    $r = Invoke-SanTurn $cfg $history
+    try { $r = Invoke-SanTurn $cfg $history }
+    catch {
+        if (Test-SanDriveHere) { throw }
+        $r = @{ ok = $false; error = 'The flash drive was unplugged mid-reply.' }
+    }
     if ($r.ok) {
-        Save-RecentTurns $cfg $history
+        try { Save-RecentTurns $cfg $history; $script:SanUnsaved = $false }
+        catch { if (Test-SanDriveHere) { throw }; $script:SanUnsaved = $true }   # saved once the drive is back
         Invoke-SanSpeech $cfg $r.text
     } else {
         # drop the unanswered turn (and any half-done tool steps) so you can retry
@@ -42,12 +48,19 @@ function New-SanImageTurn($shot, [string]$question) {
 }
 
 # ---------- start ----------
+# Another San window is waiting for this drive to come back: it picks up from here, so this one steps aside.
+if (-not $Resume -and (Test-SanOtherWindowPaused)) { exit }
 try { $Host.UI.RawUI.WindowTitle = 'San Chat' } catch {}
-if (Test-SanGreetingDue $cfg) { Start-SanWeather $cfg }   # fetch while the intro plays
+if (-not $Resume -and (Test-SanGreetingDue $cfg)) { Start-SanWeather $cfg }   # fetch while the intro plays
+Initialize-SanPresence
 
 $factCount = if ($cfg.memory) { (Get-MemoryFacts).Count } else { 0 }
-Show-Intro $cfg $factCount
+if (-not $Resume) { Show-Intro $cfg $factCount }
 Show-Banner $cfg $factCount
+
+# Count this visit and, on a new PC, ask its name and whether it's yours (before the key: borrowed PCs never remember it).
+$pc = if ($Resume) { Get-SanPcInfo } else { Write-SanWhereabouts }
+Request-SanPcIdentity $cfg $pc
 
 if (Test-SanKeyLocked $cfg) {
     if (-not (Unlock-SanApiKey $cfg)) { Write-Host '  Still locked. Bye!' -ForegroundColor Yellow; Start-Sleep 2; exit }
@@ -63,10 +76,14 @@ if (Test-SanKeyLocked $cfg) {
 $history = New-Object System.Collections.ArrayList
 foreach ($t in (Get-RecentTurns $cfg)) { [void]$history.Add($t) }
 
-$pc = Write-SanWhereabouts
 $spaceWarn = Get-SanSpaceWarning
 if ($spaceWarn) { Write-Host ('  ' + $spaceWarn) -ForegroundColor Yellow }
 
+if ($Resume) {
+    Show-SanRecap $cfg $history
+    Write-Wrapped 'Back! The drive got a new letter, so I restarted from it. Carry on.' $BotColor
+    Write-Host ''
+} else {
 Show-SanPcWelcome $cfg $pc
 
 if (Show-SanGreeting $cfg) {
@@ -77,11 +94,25 @@ if (Show-SanGreeting $cfg) {
     Write-Wrapped ("Hey! I'm {0}. What's up?" -f $cfg.bot_name) $BotColor
 }
 Write-Host ''
+}
+
+$script:IdleCheckFn = { Update-SanPresence }   # notice the drive being pulled out while waiting for input
 
 # ---------- chat loop ----------
 while ($true) {
     $msg = Read-SanInput ('{0} > ' -f $cfg.user_name) $UserColor
     if ($null -eq $msg) { break }   # input closed
+    if ($msg -eq $SanUnplugged) {
+        [void](Clear-SanClipboard)   # borrowed PC: don't leave what San copied
+        $root = Wait-SanDriveBack
+        if (-not $root) { $script:SanDriveGone = $true; break }
+        if ($root -ne $DriveRoot) { Restart-SanFrom $root $cfg $history; $script:SanDriveGone = $true; $script:SanRestarted = $true; break }
+        if ($script:SanUnsaved) { try { Save-RecentTurns $cfg $history; $script:SanUnsaved = $false } catch {} }
+        Show-Banner $cfg (Get-MemoryFacts).Count
+        Show-SanRecap $cfg $history
+        Write-Wrapped 'Welcome back! The drive is in again. Carry on.' $BotColor
+        Write-Host ''; continue
+    }
     $msg = $msg.Trim()
     if ($msg -eq '') { continue }
 
@@ -159,6 +190,7 @@ while ($true) {
     if ($msg -eq '/today') { [void](Show-SanGreeting $cfg -Force); Write-Host ''; continue }
     if ($msg -eq '/health') { Show-SanHealth; Write-Host ''; continue }
     if ($msg -eq '/whereabouts') { Show-SanWhereabouts; Write-Host ''; continue }
+    if ($msg -match '^/borrowed(\s+(.*))?$') { Set-SanBorrowedCommand $cfg $Matches[2]; Write-Host ''; continue }
     if ($msg -match '^/pcname(\s+(.*))?$') { Set-SanPcNameCommand $Matches[2]; Write-Host ''; continue }
     if ($msg -eq '/owner') { Set-SanOwner $cfg; Write-Host ''; continue }
     if ($msg -match '^/model(\s+(\S+))?$') { Invoke-SanModelSwitch $cfg $Matches[2]; Write-Host ''; continue }
@@ -173,7 +205,9 @@ while ($true) {
     Write-Host ''
 }
 
-if ($cfg.save_history) { $f = Save-Transcript $cfg $history; if ($f) { Write-Dim "saved: $f" } }
+if ($script:SanRestarted) { exit }   # the restarted San (from the drive's new letter) already said goodbye
+[void](Clear-SanClipboard)          # borrowed PC: don't leave what San copied
+if ($cfg.save_history -and -not $script:SanDriveGone) { try { $f = Save-Transcript $cfg $history; if ($f) { Write-Dim "saved: $f" } } catch {} }
 Write-Host ('  {0}: later!' -f $cfg.bot_name) -ForegroundColor $BotColor
 Invoke-SanSpeech $cfg 'Later!'
 Start-Sleep -Milliseconds 800

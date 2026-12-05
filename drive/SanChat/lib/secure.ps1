@@ -104,7 +104,7 @@ function Unlock-SanApiKey($cfg) {
         $k = Unprotect-SanSecret $box $pass
         if ($k) {
             $cfg.api_key = $k
-            if (Confirm-San 'Remember on this PC (only for your Windows account)?') { Save-SanPcKey $box $k; Write-Dim 'remembered.' }
+            if (-not (Test-SanBorrowedPc) -and (Confirm-San 'Remember on this PC (only for your Windows account)?')) { Save-SanPcKey $box $k; Write-Dim 'remembered.' }
             return $true
         }
         Write-Host '  Wrong passphrase.' -ForegroundColor Red
@@ -125,7 +125,7 @@ function Lock-SanApiKey($cfg) {
     $cfg.api_key_enc = $box
     Save-SanConfig $cfg            # writes api_key = "" because the lock is set
     Write-Host '  Key locked. config.json no longer contains it in plain text.' -ForegroundColor Green
-    if (Confirm-San 'Remember on this PC (only for your Windows account)?') { Save-SanPcKey $box $cfg.api_key; Write-Dim 'remembered.' }
+    if (-not (Test-SanBorrowedPc) -and (Confirm-San 'Remember on this PC (only for your Windows account)?')) { Save-SanPcKey $box $cfg.api_key; Write-Dim 'remembered.' }
 }
 
 function Unlock-SanApiKeyForGood($cfg) {

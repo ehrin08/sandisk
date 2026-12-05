@@ -97,10 +97,14 @@ function Get-SystemText($cfg) {
         $s += "`nThis is the first time San has run on this PC ($($pc.pc))."
     } elseif ($pc) {
         $nm = if ($pc.name) { "`"$($pc.name)`" ($($pc.pc), Windows user $($pc.user))" } else { "$($pc.pc) (Windows user $($pc.user))" }
-        $s += "`nYou are running on the user's PC $nm. San has been used here $($pc.visits) times"
+        $whose = if ($pc.owner -eq 'borrowed') { 'a borrowed PC' } else { "the user's PC" }
+        $s += "`nYou are running on $whose $nm. San has been used here $($pc.visits) times"
         if ($pc.first) { $s += "; first on " + $pc.first.ToString('MMM d yyyy') }
         if ($pc.prevLast) { $s += ", previous visit " + $pc.prevLast.ToString('MMM d yyyy') }
         $s += '.'
+    }
+    if ($pc -and $pc.owner -eq 'borrowed') {
+        $s += "`nThis PC is borrowed, shared or public, not the user's own. Don't suggest saving passwords, logins or files on it, and point out anything that would leave a trace on it."
     }
     if ($cfg.memory) {
         $s += "`nWhen the user shares something lasting about themselves (their name, likes, goals, projects), call remember with a short fact. Don't announce every memory."

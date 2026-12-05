@@ -35,6 +35,7 @@ $script:SanCommands = @(
     @{ name = '/health';  args = '';    usage = '/health';         desc = 'drive space and speed test' },
     @{ name = '/whereabouts'; args = ''; usage = '/whereabouts';   desc = 'PCs this drive has been used on' },
     @{ name = '/pcname';  args = 'req'; usage = '/pcname <name>';  desc = 'name this PC so San greets it by name' },
+    @{ name = '/borrowed'; args = 'opt'; usage = '/borrowed [on|off]'; desc = 'mark this PC as borrowed: San leaves nothing behind' },
     @{ name = '/owner';   args = '';    usage = '/owner';          desc = 'set the lost-and-found card on the drive' },
     @{ name = '/exit';    args = '';    usage = '/exit';           desc = 'close the chat' }
 )
@@ -43,6 +44,7 @@ $script:InputHistory = New-Object System.Collections.ArrayList
 $script:PanelRows = 0                                   # blank rows reserved under the anchor row
 $script:ReadKeyFn      = { [Console]::ReadKey($true) }  # swappable for tests
 $script:KeyAvailableFn = { [Console]::KeyAvailable }
+$script:IdleCheckFn    = $null   # run ~once a second while waiting for a key; returning $false ends the read (drive unplugged)
 
 function Test-InteractiveConsole {
     try { return (-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) } catch { return $false }
@@ -129,6 +131,16 @@ function Read-SanInput([string]$prompt, [ConsoleColor]$color) {
     $anchorTop = $startTop
 
     while ($true) {
+        if ($script:IdleCheckFn) {
+            $tick = 0
+            while (-not (& $script:KeyAvailableFn)) {
+                if (($tick++ % 10) -eq 0 -and -not (& $script:IdleCheckFn)) {
+                    Hide-Panel $anchorTop; Set-CursorShown $true; Write-Host ''
+                    return $script:SanUnplugged
+                }
+                Start-Sleep -Milliseconds 100
+            }
+        }
         $k = & $script:ReadKeyFn
         if ($script:Synth) { Stop-SanSpeech }   # typing cuts San off mid-sentence
         $key = $k.Key

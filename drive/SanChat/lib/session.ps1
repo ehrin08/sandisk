@@ -59,5 +59,5 @@ function Copy-SanReply($history, [string]$what) {
         if (-not $code) { Write-Dim 'the last reply has no code block; /copy copies the whole reply'; return }
         $t = $code
     }
-    try { Set-Clipboard -Value $t; Write-Dim ('copied {0} characters' -f $t.Length) } catch { Write-Dim "couldn't reach the clipboard" }
+    try { Set-SanClipboard $t; Write-Dim ('copied {0} characters' -f $t.Length) } catch { Write-Dim "couldn't reach the clipboard" }
 }
