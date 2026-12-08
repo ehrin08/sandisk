@@ -106,7 +106,7 @@ function Invoke-SanPanic {
     foreach ($t in $traces) { Write-Host ('   - ' + $t.label) -ForegroundColor Yellow }
     Write-Host '  (your memory, notes and chats on the drive stay)' -ForegroundColor DarkGray
     Write-Host -NoNewline '  Wipe it all and close? [y/N] ' -ForegroundColor Yellow
-    $a = [Console]::In.ReadLine()
+    $a = Read-SanLine
     if (-not ($null -ne $a -and $a.Trim() -match '^(y|yes)$')) { Write-Host '  Nothing removed.' -ForegroundColor DarkGray; return $false }
     $failed = 0
     foreach ($t in $traces) {

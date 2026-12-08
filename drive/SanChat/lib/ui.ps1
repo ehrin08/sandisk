@@ -234,6 +234,31 @@ function Read-ApiKey {
 
 function Confirm-San([string]$question) {
     Write-Host -NoNewline ("  " + $question + ' [y/N] ') -ForegroundColor Yellow
-    $a = [Console]::In.ReadLine()
+    $a = Read-SanLine
     return ($null -ne $a -and $a.Trim() -match '^(y|yes)$')
+}
+
+# ---------- input/output seams: the window (gui.ps1) redefines these ----------
+# One typed line (after a prompt was written with -NoNewline).
+function Read-SanLine { return [Console]::In.ReadLine() }
+
+# A key pressed right now, without waiting: 'Enter', 'Escape', another key name, or $null.
+function Read-SanKeyNow {
+    try {
+        if ([Console]::KeyAvailable) { return [string][Console]::ReadKey($true).Key }
+    } catch {}
+    return $null
+}
+
+# "San: [model, tag]" before a streamed reply.
+function Write-SanReplyHeader($cfg, [string]$model, [bool]$isFast) {
+    if ($cfg.show_model) {
+        # name the model that actually answered (after any fallback)
+        $tag = if ($isFast) { ', fast' } elseif ($model -ne $cfg.model) { ', backup' } else { '' }
+        Write-Host -NoNewline ('{0}:' -f $cfg.bot_name) -ForegroundColor $BotColor
+        Write-Host (' [{0}{1}]' -f $model, $tag) -ForegroundColor DarkGray
+    } else {
+        $tag = if ($isFast) { ' (fast)' } else { '' }
+        Write-Host ('{0}{1}:' -f $cfg.bot_name, $tag) -ForegroundColor $BotColor
+    }
 }

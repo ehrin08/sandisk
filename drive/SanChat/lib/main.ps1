@@ -1,10 +1,12 @@
 # San Chat - the chat itself. Started (and re-started after new code lands) by ..\chat.ps1. ASCII only.
 param(
     [switch]$Resume,    # restarted after the drive came back at a new letter (no intro, no visit counted)
-    [switch]$Reloaded   # new code was loaded: carry on with the same conversation
+    [switch]$Reloaded,  # new code was loaded: carry on with the same conversation
+    [switch]$Gui        # run in the San window instead of the console (chat.ps1 decides)
 )
 
 . (Join-Path $PSScriptRoot 'core.ps1')   # paths, config ($cfg), colors, all libs
+if ($Gui) { . (Join-Path $PSScriptRoot 'gui.ps1') }   # the window: redefines the console functions
 $carry = if ($Reloaded) { Restore-SanCarry $cfg } else { $null }
 
 # Send one user turn (text, image or voice) and handle the reply. Shared by typing, /retry, /snip, /talk.
@@ -273,9 +275,10 @@ if ($global:SanNext -eq 'reload') { exit }   # chat.ps1 runs San again with the 
 if ($script:SanRestarted) { exit }   # the restarted San (from the drive's new letter) already said goodbye
 [void](Clear-SanClipboard)          # borrowed PC: don't leave what San copied
 Close-SanToast
-if ($script:SanPanicked) { Start-Sleep -Milliseconds 1500; exit }
+if ($script:SanPanicked) { Start-Sleep -Milliseconds 1500; if ($Gui) { Close-SanGui }; exit }
 if (-not $script:SanDriveGone -and -not $script:SanRestored) { try { [void](Invoke-SanAutoSync $cfg -Closing) } catch {} }   # hand the latest to the phone
 if ($cfg.save_history -and -not $script:SanDriveGone -and -not $script:SanRestored) { try { $f = Save-Transcript $cfg $history; if ($f) { Write-Dim "saved: $f" } } catch {} }
 Write-Host ('  {0}: later!' -f $cfg.bot_name) -ForegroundColor $BotColor
 Invoke-SanSpeech $cfg 'Later!'
 Start-Sleep -Milliseconds 800
+if ($Gui) { Close-SanGui }

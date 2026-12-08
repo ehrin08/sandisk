@@ -79,11 +79,7 @@ function Wait-SanDriveBack([int]$minutes = 10) {
     $deadline = (Get-Date).AddMinutes($minutes)
     $root = $null
     while ((Get-Date) -lt $deadline) {
-        try {
-            while ([Console]::KeyAvailable) {
-                if ([Console]::ReadKey($true).Key -eq [ConsoleKey]::Escape) { $deadline = Get-Date; break }
-            }
-        } catch {}
+        while ($k = Read-SanKeyNow) { if ($k -eq 'Escape') { $deadline = Get-Date; break } }
         if ((Get-Date) -ge $deadline) { break }
         $root = Find-SanDriveRoot
         if ($root) { break }
@@ -120,5 +116,11 @@ function Restart-SanFrom([string]$root, $cfg, $history) {
     }
     if ($script:PausedHandle) { $script:PausedHandle.Dispose(); $script:PausedHandle = $null }
     Write-Dim ('the drive came back as {0} - restarting from there...' -f $root.TrimEnd('\'))
-    & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File (Join-Path $newHere 'chat.ps1') -Resume
+    $ps = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
+    if ($script:SanGuiMode) {
+        # the window: start a new San window from the new letter and let this one close
+        Start-Process -FilePath $ps -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f (Join-Path $newHere 'chat.ps1')), '-Resume'
+    } else {
+        & $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $newHere 'chat.ps1') -Resume -Terminal
+    }
 }

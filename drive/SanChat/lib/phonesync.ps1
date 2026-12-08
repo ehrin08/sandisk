@@ -229,7 +229,7 @@ function Invoke-SanSyncSetup($cfg) {
 
     Write-Dim '2. If your phone (or another drive) already set up sync, paste its gist id; otherwise press Enter.'
     Write-Host -NoNewline '  Gist id: ' -ForegroundColor Yellow
-    $gist = ([string][Console]::In.ReadLine()).Trim()
+    $gist = ([string](Read-SanLine)).Trim()
     if ($gist -match '([0-9a-f]{20,})/?$') { $gist = $Matches[1] }
 
     if ($gist) {

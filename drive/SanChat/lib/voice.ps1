@@ -95,11 +95,9 @@ function Read-SanVoice([int]$maxSec = 60, [int]$Seconds = 0) {
         while ($sw.Elapsed.TotalSeconds -lt $(if ($Seconds) { $Seconds } else { $maxSec })) {
             if (-not $Seconds) {
                 Write-Host -NoNewline ("`r  recording {0,2}s ... Enter = send, Esc = cancel " -f [int]$sw.Elapsed.TotalSeconds) -ForegroundColor Red
-                if ([Console]::KeyAvailable) {
-                    $k = [Console]::ReadKey($true)
-                    if ($k.Key -eq [ConsoleKey]::Enter) { break }
-                    if ($k.Key -eq [ConsoleKey]::Escape) { $cancelled = $true; break }
-                }
+                $k = Read-SanKeyNow
+                if ($k -eq 'Enter') { break }
+                if ($k -eq 'Escape') { $cancelled = $true; break }
             }
             Start-Sleep -Milliseconds 100
         }
