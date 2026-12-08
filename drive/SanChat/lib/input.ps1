@@ -34,6 +34,7 @@ $script:SanCommands = @(
     @{ name = '/export';  args = 'opt'; usage = '/export [md|html]'; desc = 'save this chat as a Markdown or web page file' },
     @{ name = '/history'; args = 'opt'; usage = '/history [find x|load n]'; desc = 'browse, search or bring back saved chats' },
     @{ name = '/outbox';  args = 'opt'; usage = '/outbox [send|clear]'; desc = 'messages waiting for the internet' },
+    @{ name = '/sync';    args = 'opt'; usage = '/sync [setup|phone|off]'; desc = 'sync memory, notes, reminders and chat with San on your phone' },
     @{ name = '/key';     args = '';    usage = '/key';            desc = 'change your Gemini API key' },
     @{ name = '/lock';    args = 'opt'; usage = '/lock [off]';     desc = 'lock the API key with a passphrase' },
     @{ name = '/forgetpc'; args = '';   usage = '/forgetpc';       desc = 'make this PC ask for the passphrase again' },

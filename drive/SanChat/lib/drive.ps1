@@ -195,6 +195,7 @@ function Set-SanPcOwner($cfg, [string]$owner) {
         if (Remove-SanPcKey $cfg.api_key_enc) { Write-Dim 'removed the remembered key from this PC.' }
     }
     if ($owner -eq 'borrowed' -and (Get-Command Remove-SanBackupPass -ErrorAction SilentlyContinue) -and (Remove-SanBackupPass)) { Write-Dim 'removed the auto-backup passphrase from this PC.' }
+    if ($owner -eq 'borrowed' -and (Get-Command Remove-SanSyncPass -ErrorAction SilentlyContinue) -and (Remove-SanSyncPass)) { Write-Dim 'removed the phone sync passphrase from this PC.' }
     return $true
 }
 

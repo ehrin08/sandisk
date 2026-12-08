@@ -32,6 +32,7 @@ $Utf8NoBom   = New-Object System.Text.UTF8Encoding $false
 . (Join-Path $PSScriptRoot 'grab.ps1')
 . (Join-Path $PSScriptRoot 'archive.ps1')
 . (Join-Path $PSScriptRoot 'offline.ps1')
+. (Join-Path $PSScriptRoot 'phonesync.ps1')
 
 function Get-SanConfig {
     $path = if (Test-Path $ConfigPath) { $ConfigPath } else { $ExamplePath }

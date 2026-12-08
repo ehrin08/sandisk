@@ -152,6 +152,7 @@ function Unlock-SanApiKeyForGood($cfg) {
 
 function Remove-SanPcTrust($cfg) {
     if ((Get-Command Remove-SanBackupPass -ErrorAction SilentlyContinue) -and (Remove-SanBackupPass)) { Write-Dim 'This PC forgot the auto-backup passphrase.' }
+    if ((Get-Command Remove-SanSyncPass -ErrorAction SilentlyContinue) -and (Remove-SanSyncPass)) { Write-Dim 'This PC forgot the phone sync passphrase.' }
     if (-not (Test-SanKeyLocked $cfg)) { Write-Dim 'The key is not locked, so there is no key to forget.'; return }
     if (Remove-SanPcKey $cfg.api_key_enc) { Write-Dim 'This PC no longer remembers your key. Next start asks for the passphrase.' }
     else { Write-Dim "This PC wasn't remembering it." }

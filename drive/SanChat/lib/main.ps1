@@ -72,6 +72,7 @@ if ((Test-SanKeyLocked $cfg) -and -not $cfg.api_key) {   # (after a reload the k
     Write-Dim 'tip: type /lock to protect the key with a passphrase, in case you lose the drive.'
 }
 
+if (-not $Reloaded -and -not $Resume) { [void](Invoke-SanAutoSync $cfg) }   # memory, notes, reminders and chat from the phone
 $history = New-Object System.Collections.ArrayList
 $past = if ($carry -and $carry.history) { $carry.history } else { Get-RecentTurns $cfg }
 foreach ($t in $past) { [void]$history.Add($t) }
@@ -242,6 +243,7 @@ while ($true) {
         }
         Write-Host ''; continue
     }
+    if ($msg -match '^/sync(\s+(.*))?$') { Invoke-SanSyncCommand $cfg $Matches[2] $history; Write-Host ''; continue }
     if ($msg -match '^/borrowed(\s+(.*))?$') { Set-SanBorrowedCommand $cfg $Matches[2]; Write-Host ''; continue }
     if ($msg -match '^/pcname(\s+(.*))?$') { Set-SanPcNameCommand $Matches[2]; Write-Host ''; continue }
     if ($msg -eq '/panic') {
@@ -266,6 +268,7 @@ if ($script:SanRestarted) { exit }   # the restarted San (from the drive's new l
 [void](Clear-SanClipboard)          # borrowed PC: don't leave what San copied
 Close-SanToast
 if ($script:SanPanicked) { Start-Sleep -Milliseconds 1500; exit }
+if (-not $script:SanDriveGone -and -not $script:SanRestored) { try { [void](Invoke-SanAutoSync $cfg -Closing) } catch {} }   # hand the latest to the phone
 if ($cfg.save_history -and -not $script:SanDriveGone -and -not $script:SanRestored) { try { $f = Save-Transcript $cfg $history; if ($f) { Write-Dim "saved: $f" } } catch {} }
 Write-Host ('  {0}: later!' -f $cfg.bot_name) -ForegroundColor $BotColor
 Invoke-SanSpeech $cfg 'Later!'
