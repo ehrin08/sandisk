@@ -21,6 +21,7 @@ function Send-SanMessage($cfg, $history, $turn, [switch]$NoQueue) {
     }
     if ($r.ok) {
         $script:SanLastSendOk = $true
+        Add-SanDatasetEntry $cfg $history $mark
         try { Save-RecentTurns $cfg $history; $script:SanUnsaved = $false }
         catch { if (Test-SanDriveHere) { throw }; $script:SanUnsaved = $true }   # saved once the drive is back
         Invoke-SanSound $cfg 'reply'
@@ -165,6 +166,9 @@ while ($true) {
     }
     if ($msg -match '^/export(\s+(.*))?$') { Export-SanChat $cfg $history $Matches[2]; Write-Host ''; continue }
     if ($msg -match '^/history(\s+(.*))?$') { Invoke-SanHistoryCommand $cfg $history $Matches[2]; Write-Host ''; continue }
+    if ($msg -match '^/(good|bad)$') { Set-SanDatasetRating $cfg $Matches[1] ''; Write-Host ''; continue }
+    if ($msg -match '^/fix(\s+([\s\S]*))?$') { Set-SanDatasetRating $cfg 'fix' $Matches[2]; Write-Host ''; continue }
+    if ($msg -match '^/dataset(\s+(.*))?$') { Invoke-SanDatasetCommand $cfg $Matches[2]; Write-Host ''; continue }
     if ($msg -match '^/outbox(\s+(.*))?$') { Invoke-SanOutboxCommand $cfg $history $Matches[2]; Write-Host ''; continue }
     if ($msg -eq '/key') { Set-SanApiKey $cfg; Write-Host ''; continue }
     if ($msg -eq '/lock') { Lock-SanApiKey $cfg; Write-Host ''; continue }
@@ -172,6 +176,7 @@ while ($true) {
     if ($msg -eq '/forgetpc') { Remove-SanPcTrust $cfg; Write-Host ''; continue }
     if ($msg -eq '/undo') {
         $gone = Remove-LastExchange $history
+        if ($gone) { Remove-SanDatasetLast $cfg }
         if ($gone) { Save-RecentTurns $cfg $history; $t = Get-SanPartText $gone; if ($t.Length -gt 60) { $t = $t.Substring(0, 57) + '...' }; Write-Dim "removed: $t" }
         else { Write-Dim 'nothing to undo' }
         Write-Host ''; continue
@@ -179,6 +184,7 @@ while ($true) {
     if ($msg -eq '/retry') {
         $gone = Remove-LastExchange $history
         if (-not $gone) { Write-Dim 'nothing to retry yet'; Write-Host ''; continue }
+        Remove-SanDatasetLast $cfg
         Write-Dim 'asking again...'
         Send-SanMessage $cfg $history $gone
         Write-Host ''; continue

@@ -10,6 +10,7 @@
   "user_color": "Cyan",
   "bot_color": "Green",
   "save_history": false,
+  "dataset": true,
   "intro": true,
   "typing_ms": 6,
   "show_model": true,

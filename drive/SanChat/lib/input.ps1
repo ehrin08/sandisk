@@ -33,6 +33,10 @@ $script:SanCommands = @(
     @{ name = '/save';    args = '';    usage = '/save';           desc = 'save this chat to SanChat\history' },
     @{ name = '/export';  args = 'opt'; usage = '/export [md|html]'; desc = 'save this chat as a Markdown or web page file' },
     @{ name = '/history'; args = 'opt'; usage = '/history [find x|load n]'; desc = 'browse, search or bring back saved chats' },
+    @{ name = '/good';    args = '';    usage = '/good';           desc = 'mark the last reply good (for your dataset)' },
+    @{ name = '/bad';     args = '';    usage = '/bad';            desc = 'mark the last reply bad: kept out of exports' },
+    @{ name = '/fix';     args = 'req'; usage = '/fix <better reply>'; desc = 'save the reply San should have given' },
+    @{ name = '/dataset'; args = 'opt'; usage = '/dataset [on|off|export]'; desc = 'your training data: progress, pause, export' },
     @{ name = '/outbox';  args = 'opt'; usage = '/outbox [send|clear]'; desc = 'messages waiting for the internet' },
     @{ name = '/sync';    args = 'opt'; usage = '/sync [setup|phone|off]'; desc = 'sync memory, notes, reminders and chat with San on your phone' },
     @{ name = '/key';     args = '';    usage = '/key';            desc = 'change your Gemini API key' },
@@ -283,7 +287,7 @@ function Select-SanOption([string]$title, $items, [int]$current = 0) {
         Write-Host ('  ' + $title) -ForegroundColor DarkGray
         for ($i = 0; $i -lt $items.Count; $i++) { Write-Host ('  {0,2}. {1}  {2}' -f ($i + 1), $items[$i].label, $items[$i].note) }
         Write-Host -NoNewline '  number (Enter to cancel): '
-        $a = [Console]::In.ReadLine()
+        $a = Read-SanLine
         $n = 0
         if ([int]::TryParse([string]$a, [ref]$n) -and $n -ge 1 -and $n -le $items.Count) { return $n - 1 }
         return -1
