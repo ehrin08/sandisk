@@ -124,3 +124,28 @@ function New-SanVoiceTurn($rec) {
         @{ inlineData = @{ mimeType = 'audio/wav'; data = [Convert]::ToBase64String($rec.wav) } }
     ) }
 }
+
+# ---------- sound effects (/sounds) ----------
+$script:SanSoundFiles = @{ boot = 'Speech On.wav'; reply = 'Windows Notify Messaging.wav'; error = 'Windows Exclamation.wav' }
+$script:SanPlayer = $null   # kept alive so the async sound isn't cut off
+
+function Invoke-SanSound($cfg, [string]$kind, [switch]$Force) {
+    if (-not $Force -and -not $cfg.sounds) { return }
+    if ($kind -eq 'reply' -and $cfg.voice -and -not $Force) { return }   # San is about to talk anyway
+    try {
+        $f = Join-Path $env:WINDIR ('Media\' + $SanSoundFiles[$kind])
+        if (-not (Test-Path -LiteralPath $f)) { return }
+        $script:SanPlayer = New-Object System.Media.SoundPlayer $f
+        $script:SanPlayer.Play()
+    } catch {}
+}
+
+# /sounds [on|off|test]
+function Set-SanSounds($cfg, [string]$arg) {
+    switch (([string]$arg).Trim().ToLower()) {
+        'on'   { $cfg.sounds = $true; Save-SanConfig $cfg; Invoke-SanSound $cfg 'reply' -Force; Write-Dim 'sounds on: a chime on start and on every reply.' }
+        'off'  { $cfg.sounds = $false; Save-SanConfig $cfg; Write-Dim 'sounds off.' }
+        'test' { foreach ($k in 'boot', 'reply', 'error') { Write-Dim $k; Invoke-SanSound $cfg $k -Force; Start-Sleep -Milliseconds 1200 } }
+        default { Write-Dim ('sounds are {0}. /sounds on, /sounds off, /sounds test' -f $(if ($cfg.sounds) { 'on' } else { 'off' })) }
+    }
+}

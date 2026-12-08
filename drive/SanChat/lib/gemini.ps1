@@ -73,7 +73,7 @@ function Invoke-GeminiStream($cfg, $history, [string]$systemText, $toolDecls, [s
         while (-not $send.IsCompleted) { Show-Spinner $label; Start-Sleep -Milliseconds 100 }
         if ($send.IsFaulted -or $send.IsCanceled) {
             Clear-Spinner $label
-            return @{ ok = $false; error = "Couldn't reach Gemini. Check your internet connection." }
+            return @{ ok = $false; offline = $true; error = "Couldn't reach Gemini. Check your internet connection." }
         }
         $resp = $send.Result
         if ($resp.IsSuccessStatusCode) {

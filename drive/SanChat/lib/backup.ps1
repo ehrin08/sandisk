@@ -55,9 +55,25 @@ function Read-SanNewPassphrase {
     return $a
 }
 
-# /backup [folder]
+# Encrypt $files into a new .sanbak in $folder and keep the newest $BackupKeep. Returns @{ file; removed }.
+function New-SanBackupFile($files, [string]$folder, [string]$pass) {
+    $box = Protect-SanBytes (New-SanZipBytes $files) $pass
+    $doc = [ordered]@{ kind = 'san-backup'; v = 1; made = (Get-Date).ToString('o'); pc = $env:COMPUTERNAME; files = $files.Count
+                       salt = $box.salt; iv = $box.iv; data = $box.data; mac = $box.mac }
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    $file = Join-Path $folder ('San-backup-{0}.sanbak' -f (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'))
+    [IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject $doc -Depth 3), $Utf8NoBom)
+    # keep the newest backups only (just San's own .sanbak files in that folder)
+    $old = @(Get-ChildItem -LiteralPath $folder -Filter 'San-backup-*.sanbak' -File | Sort-Object Name -Descending | Select-Object -Skip $BackupKeep)
+    foreach ($o in $old) { Remove-Item -LiteralPath $o.FullName -Force -ErrorAction SilentlyContinue }
+    Write-JsonObject $BackupInfoPath @{ last = (Get-Date).ToString('o'); file = $file }
+    return @{ file = $file; removed = $old.Count }
+}
+
+# /backup [folder] | /backup auto [daily|weekly|off]
 function Invoke-SanBackup($cfg, [string]$folder) {
     $folder = ([string]$folder).Trim().Trim('"')
+    if ($folder -match '^auto(\s+(\S+))?$') { Set-SanBackupAuto $cfg $Matches[2]; return }
     if (-not $folder) {
         if (Test-SanBorrowedPc) { Write-Dim 'This is a borrowed PC, so I won''t leave a backup here. Use /backup <folder> on a drive of yours.'; return }
         $folder = Get-SanBackupDir
@@ -70,19 +86,10 @@ function Invoke-SanBackup($cfg, [string]$folder) {
     if (-not $pass) { return }
     try {
         Write-Host -NoNewline '  encrypting...' -ForegroundColor DarkGray
-        $box = Protect-SanBytes (New-SanZipBytes $files) $pass
-        $doc = [ordered]@{ kind = 'san-backup'; v = 1; made = (Get-Date).ToString('o'); pc = $env:COMPUTERNAME; files = $files.Count
-                           salt = $box.salt; iv = $box.iv; data = $box.data; mac = $box.mac }
-        New-Item -ItemType Directory -Force $folder | Out-Null
-        $file = Join-Path $folder ('San-backup-{0}.sanbak' -f (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'))
-        [IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject $doc -Depth 3), $Utf8NoBom)
+        $r = New-SanBackupFile $files $folder $pass
         Write-Host "`r              `r" -NoNewline
-        # keep the newest backups only (just San's own .sanbak files in that folder)
-        $old = @(Get-ChildItem -LiteralPath $folder -Filter 'San-backup-*.sanbak' -File | Sort-Object Name -Descending | Select-Object -Skip $BackupKeep)
-        foreach ($o in $old) { Remove-Item -LiteralPath $o.FullName -Force -ErrorAction SilentlyContinue }
-        Write-JsonObject $BackupInfoPath @{ last = (Get-Date).ToString('o'); file = $file }
-        Write-Host ('  Backed up to {0}' -f $file) -ForegroundColor Green
-        if ($old.Count) { Write-Dim ('removed {0} older backup(s); the newest {1} are kept.' -f $old.Count, $BackupKeep) }
+        Write-Host ('  Backed up to {0}' -f $r.file) -ForegroundColor Green
+        if ($r.removed) { Write-Dim ('removed {0} older backup(s); the newest {1} are kept.' -f $r.removed, $BackupKeep) }
         Write-Dim 'To get it back on a new stick: copy San onto it, then /restore.'
     } catch {
         Write-Host ''
@@ -142,9 +149,85 @@ function Invoke-SanRestore($cfg, [string]$where) {
     return $true
 }
 
+# ---------- automatic backups (own PCs; the passphrase is remembered with DPAPI, like the key) ----------
+$script:BackupPassEntropy = [Text.Encoding]::ASCII.GetBytes('san-backup-pass')
+function Get-SanBackupPassPath { return (Join-Path (Join-Path $env:LOCALAPPDATA 'SanChat') 'backup-pass.dat') }
+
+function Save-SanBackupPass([string]$pass) {
+    Add-Type -AssemblyName System.Security
+    $p = Get-SanBackupPassPath
+    New-Item -ItemType Directory -Force (Split-Path $p) | Out-Null
+    [IO.File]::WriteAllBytes($p, [System.Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($pass), $BackupPassEntropy, 'CurrentUser'))
+}
+
+function Read-SanBackupPass {
+    try {
+        Add-Type -AssemblyName System.Security
+        $p = Get-SanBackupPassPath
+        if (-not (Test-Path $p)) { return $null }
+        return [Text.Encoding]::UTF8.GetString([System.Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($p), $BackupPassEntropy, 'CurrentUser'))
+    } catch { return $null }
+}
+
+function Remove-SanBackupPass {
+    $p = Get-SanBackupPassPath
+    if (Test-Path $p) { Remove-Item $p -Force; return $true }
+    return $false
+}
+
+function Get-SanBackupDays($cfg) { if ($cfg.backup_auto -eq 'daily') { return 1 } elseif ($cfg.backup_auto -eq 'weekly') { return 7 } else { return 0 } }
+
+# /backup auto [daily|weekly|off]
+function Set-SanBackupAuto($cfg, [string]$mode) {
+    $mode = ([string]$mode).Trim().ToLower()
+    if (-not $mode) {
+        if (-not $cfg.backup_auto) { Write-Dim 'auto-backup is off. /backup auto weekly (or daily) turns it on.' }
+        else {
+            $known = if (Read-SanBackupPass) { 'this PC knows the passphrase' } else { 'this PC does not know the passphrase yet: /backup auto ' + $cfg.backup_auto }
+            Write-Dim ('auto-backup: {0}, to {1} ({2}).' -f $cfg.backup_auto, (Get-SanBackupDir), $known)
+        }
+        return
+    }
+    if ($mode -eq 'off') {
+        $cfg.backup_auto = ''; Save-SanConfig $cfg
+        [void](Remove-SanBackupPass)
+        Write-Dim 'auto-backup off (and this PC forgot the backup passphrase).'
+        return
+    }
+    if ($mode -notin 'daily', 'weekly') { Write-Dim 'usage: /backup auto [daily|weekly|off]'; return }
+    if (Test-SanBorrowedPc) { Write-Dim 'Not on a borrowed PC: auto-backup would leave copies and a passphrase here.'; return }
+    Write-Dim ('Backups go to {0}, encrypted. This PC remembers the passphrase (only for your Windows account).' -f (Get-SanBackupDir))
+    $pass = Read-SanNewPassphrase
+    if (-not $pass) { return }
+    Save-SanBackupPass $pass
+    $cfg.backup_auto = $mode; Save-SanConfig $cfg
+    Write-Host ('  Auto-backup on: {0}.' -f $mode) -ForegroundColor Green
+    Invoke-SanAutoBackup $cfg
+}
+
+# At startup: back up quietly when one is due. Own PCs that know the passphrase only.
+function Invoke-SanAutoBackup($cfg) {
+    $days = Get-SanBackupDays $cfg
+    if (-not $days -or (Test-SanBorrowedPc)) { return }
+    $pass = Read-SanBackupPass
+    if (-not $pass) { return }   # the greeting nudge tells you
+    $last = ConvertFrom-SanStamp (Read-JsonObject $BackupInfoPath).last
+    if ($last -and ((Get-Date) - $last).TotalDays -lt $days) { return }
+    $files = Get-SanDataFiles
+    if ($files.Count -eq 0) { return }
+    try {
+        $r = New-SanBackupFile $files (Get-SanBackupDir) $pass
+        Write-Dim ('auto-backup saved ({0})' -f (Split-Path $r.file -Leaf))
+    } catch { Write-Dim ('auto-backup failed: ' + $_.Exception.Message) }
+}
+
 # Daily-greeting nudge on your own PCs: no backup yet, or none in two weeks.
 function Get-SanBackupNudge {
     if (Test-SanBorrowedPc) { return $null }
+    if ($cfg.backup_auto) {
+        if (Read-SanBackupPass) { return $null }
+        return ('tip: auto-backup is on, but this PC doesn''t know the passphrase. /backup auto {0} sets it here.' -f $cfg.backup_auto)
+    }
     $info = Read-JsonObject $BackupInfoPath
     $last = ConvertFrom-SanStamp $info.last
     if (-not $last) {

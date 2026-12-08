@@ -163,7 +163,9 @@ function Get-SanPcInstalls {
 }
 
 function Write-SanBorrowedWarnings {
-    foreach ($i in (Get-SanPcInstalls)) { Write-Host ('  heads up: {0} is installed on this borrowed PC.' -f $i) -ForegroundColor Yellow }
+    $any = $false
+    foreach ($i in (Get-SanPcInstalls)) { Write-Host ('  heads up: {0} is installed on this borrowed PC.' -f $i) -ForegroundColor Yellow; $any = $true }
+    Write-Dim $(if ($any) { 'or type /panic to wipe everything San put on this PC and close.' } else { 'tip: type /panic before you leave to wipe anything San put on this PC.' })
 }
 
 $script:SanClipText = $null   # the last thing San put on the clipboard
@@ -192,6 +194,7 @@ function Set-SanPcOwner($cfg, [string]$owner) {
     if ($owner -eq 'borrowed' -and (Test-SanKeyLocked $cfg)) {
         if (Remove-SanPcKey $cfg.api_key_enc) { Write-Dim 'removed the remembered key from this PC.' }
     }
+    if ($owner -eq 'borrowed' -and (Get-Command Remove-SanBackupPass -ErrorAction SilentlyContinue) -and (Remove-SanBackupPass)) { Write-Dim 'removed the auto-backup passphrase from this PC.' }
     return $true
 }
 

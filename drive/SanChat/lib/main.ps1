@@ -7,23 +7,9 @@ param(
 . (Join-Path $PSScriptRoot 'core.ps1')   # paths, config ($cfg), colors, all libs
 $carry = if ($Reloaded) { Restore-SanCarry $cfg } else { $null }
 
-function Save-Transcript($cfg, $history) {
-    $lines = New-Object System.Collections.ArrayList
-    foreach ($m in $history) {
-        $t = (@($m.parts) | Where-Object { $_.text -and -not $_.thought } | ForEach-Object { [string]$_.text }) -join ''
-        if (-not $t) { continue }
-        $who = if ($m.role -eq 'user') { $cfg.user_name } else { $cfg.bot_name }
-        [void]$lines.Add("${who}: $t"); [void]$lines.Add('')
-    }
-    if ($lines.Count -eq 0) { return $null }
-    New-Item -ItemType Directory -Force $HistoryDir | Out-Null
-    $file = Join-Path $HistoryDir ('chat-{0}.txt' -f (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'))
-    [IO.File]::WriteAllLines($file, [string[]]$lines, $Utf8NoBom)
-    return $file
-}
-
 # Send one user turn (text, image or voice) and handle the reply. Shared by typing, /retry, /snip, /talk.
-function Send-SanMessage($cfg, $history, $turn) {
+function Send-SanMessage($cfg, $history, $turn, [switch]$NoQueue) {
+    $script:SanLastSendOk = $false
     if (@($turn.parts | Where-Object { $_.inlineData }).Count -gt 0) { Remove-SanOldMedia $history }   # keep only the newest image/clip
     $mark = $history.Count
     [void]$history.Add($turn)
@@ -34,12 +20,21 @@ function Send-SanMessage($cfg, $history, $turn) {
         $r = @{ ok = $false; error = 'The flash drive was unplugged mid-reply.' }
     }
     if ($r.ok) {
+        $script:SanLastSendOk = $true
         try { Save-RecentTurns $cfg $history; $script:SanUnsaved = $false }
         catch { if (Test-SanDriveHere) { throw }; $script:SanUnsaved = $true }   # saved once the drive is back
+        Invoke-SanSound $cfg 'reply'
         Invoke-SanSpeech $cfg $r.text
     } else {
         # drop the unanswered turn (and any half-done tool steps) so you can retry
         $history.RemoveRange($mark, $history.Count - $mark)
+        if ($r.offline -and -not $NoQueue) {
+            Add-SanOutbox $turn
+            Invoke-SanSound $cfg 'error'
+            Write-Wrapped 'No internet right now. I''ll send it by myself as soon as you''re back online (/outbox to see or drop it).' ([ConsoleColor]::Yellow)
+            return
+        }
+        Invoke-SanSound $cfg 'error'
         Write-Wrapped $r.error ([ConsoleColor]::Red)
     }
 }
@@ -60,6 +55,7 @@ Enter-SanOpen   # while San is open it shows reminders itself, so the watcher st
 $factCount = if ($cfg.memory) { (Get-MemoryFacts).Count } else { 0 }
 if (-not $Resume) { Show-Intro $cfg $factCount }
 if (-not $Reloaded) { Show-Banner $cfg $factCount }   # a reload keeps the chat on screen
+if (-not $Resume) { Invoke-SanSound $cfg 'boot' }
 
 # Count this visit and, on a new PC, ask its name and whether it's yours (before the key: borrowed PCs never remember it).
 $pc = if ($Resume) { Get-SanPcInfo } else { Write-SanWhereabouts }   # (a reload already put the PC back)
@@ -104,16 +100,24 @@ if (Show-SanGreeting $cfg) {
 Write-Host ''
 }
 if (-not $Reloaded -and (Show-SanDueReminders -Missed) -gt 0) { Write-Host '' }   # ones that came due while San was closed
+if (-not $Reloaded -and -not $Resume) { Invoke-SanAutoBackup $cfg }
+if ($Reloaded) { Import-SanOutbox } else { Show-SanOutboxAtStart $cfg $history }   # messages that never went out
 
 Initialize-SanCodeWatch
 # while waiting for input: notice the drive being pulled out, reminders coming due, and new San code
-$script:IdleCheckFn = { $s = Update-SanPresence; if ($s) { $s } else { Test-SanCodeChanged } }
+$script:IdleCheckFn = {
+    $s = Update-SanPresence
+    if (-not $s) { $s = Test-SanCodeChanged }
+    if (-not $s) { $s = Test-SanBackOnline }
+    $s
+}
 
 # ---------- chat loop ----------
 while ($true) {
     $msg = Read-SanInput ('{0} > ' -f $cfg.user_name) $UserColor
     if ($null -eq $msg) { break }   # input closed
     if ($msg -eq $SanReminderSignal) { [void](Show-SanDueReminders); Write-Host ''; continue }
+    if ($msg -eq $SanOnlineSignal) { Write-Dim 'back online - sending what was waiting...'; Send-SanOutbox $cfg $history; Write-Host ''; continue }
     if ($msg -eq $SanReloadSignal) { Request-SanReload $cfg $history; break }
     if ($msg -eq $SanReloadBad) {
         Write-Host ('  New San code on the drive has an error in {0}. Staying on this version; fix it and I reload by myself.' -f $CodeBadReason) -ForegroundColor Yellow
@@ -158,6 +162,9 @@ while ($true) {
         if ($f) { Write-Dim "saved: $f" } else { Write-Dim 'nothing to save yet' }
         Write-Host ''; continue
     }
+    if ($msg -match '^/export(\s+(.*))?$') { Export-SanChat $cfg $history $Matches[2]; Write-Host ''; continue }
+    if ($msg -match '^/history(\s+(.*))?$') { Invoke-SanHistoryCommand $cfg $history $Matches[2]; Write-Host ''; continue }
+    if ($msg -match '^/outbox(\s+(.*))?$') { Invoke-SanOutboxCommand $cfg $history $Matches[2]; Write-Host ''; continue }
     if ($msg -eq '/key') { Set-SanApiKey $cfg; Write-Host ''; continue }
     if ($msg -eq '/lock') { Lock-SanApiKey $cfg; Write-Host ''; continue }
     if ($msg -eq '/lock off') { Unlock-SanApiKeyForGood $cfg; Write-Host ''; continue }
@@ -186,6 +193,18 @@ while ($true) {
         Send-SanMessage $cfg $history (New-SanImageTurn $shot $q)
         Write-Host ''; continue
     }
+    if ($msg -match '^/clip(\s+(.*))?$') {
+        $r = New-SanClipTurn $Matches[2]
+        if ($r.error) { Write-Dim $r.error } else { Write-Dim $r.note; Send-SanMessage $cfg $history $r.turn }
+        Write-Host ''; continue
+    }
+    if ($msg -match '^/grab\s+save(\s+(.*))?$') { Save-SanGrab $Matches[2]; Write-Host ''; continue }
+    if ($msg -match '^/grab(\s+(.*))?$') {
+        $a = Split-SanPathArg $Matches[2]
+        $r = if ($a) { New-SanFileTurn $a.path $a.rest } else { New-SanFileTurn '' '' }
+        if ($r.error) { Write-Dim $r.error } else { Write-Dim $r.note; Send-SanMessage $cfg $history $r.turn }
+        Write-Host ''; continue
+    }
     if ($msg -eq '/talk') {
         Stop-SanSpeech
         $rec = Read-SanVoice
@@ -196,6 +215,7 @@ while ($true) {
         Write-Host ''; continue
     }
     if ($msg -match '^/voice(\s+(.*))?$') { Set-SanVoice $cfg $Matches[2]; Write-Host ''; continue }
+    if ($msg -match '^/sounds(\s+(.*))?$') { Set-SanSounds $cfg $Matches[2]; Write-Host ''; continue }
     if ($msg -eq '/theme') { Select-SanTheme $cfg (Get-MemoryFacts).Count; Write-Host ''; continue }
     if ($msg -eq '/update') { Invoke-SanUpdate $cfg; Write-Host ''; continue }
     if ($msg -eq '/reload') {
@@ -224,6 +244,10 @@ while ($true) {
     }
     if ($msg -match '^/borrowed(\s+(.*))?$') { Set-SanBorrowedCommand $cfg $Matches[2]; Write-Host ''; continue }
     if ($msg -match '^/pcname(\s+(.*))?$') { Set-SanPcNameCommand $Matches[2]; Write-Host ''; continue }
+    if ($msg -eq '/panic') {
+        if (Invoke-SanPanic) { $script:SanPanicked = $true; break }
+        Write-Host ''; continue
+    }
     if ($msg -eq '/owner') { Set-SanOwner $cfg; Write-Host ''; continue }
     if ($msg -match '^/model(\s+(\S+))?$') { Invoke-SanModelSwitch $cfg $Matches[2]; Write-Host ''; continue }
     if ($msg -match '^/cmd(\s+(.*))?$') {
@@ -241,6 +265,7 @@ if ($global:SanNext -eq 'reload') { exit }   # chat.ps1 runs San again with the 
 if ($script:SanRestarted) { exit }   # the restarted San (from the drive's new letter) already said goodbye
 [void](Clear-SanClipboard)          # borrowed PC: don't leave what San copied
 Close-SanToast
+if ($script:SanPanicked) { Start-Sleep -Milliseconds 1500; exit }
 if ($cfg.save_history -and -not $script:SanDriveGone -and -not $script:SanRestored) { try { $f = Save-Transcript $cfg $history; if ($f) { Write-Dim "saved: $f" } } catch {} }
 Write-Host ('  {0}: later!' -f $cfg.bot_name) -ForegroundColor $BotColor
 Invoke-SanSpeech $cfg 'Later!'
