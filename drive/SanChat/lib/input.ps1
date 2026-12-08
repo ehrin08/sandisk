@@ -32,6 +32,7 @@ $script:SanCommands = @(
     @{ name = '/lock';    args = 'opt'; usage = '/lock [off]';     desc = 'lock the API key with a passphrase' },
     @{ name = '/forgetpc'; args = '';   usage = '/forgetpc';       desc = 'make this PC ask for the passphrase again' },
     @{ name = '/update';  args = '';    usage = '/update';         desc = 'get the newest San from GitHub' },
+    @{ name = '/reload';  args = '';    usage = '/reload';         desc = 'load new San code now (happens by itself after a deploy)' },
     @{ name = '/health';  args = '';    usage = '/health';         desc = 'drive space and speed test' },
     @{ name = '/whereabouts'; args = ''; usage = '/whereabouts';   desc = 'PCs this drive has been used on' },
     @{ name = '/pcname';  args = 'req'; usage = '/pcname <name>';  desc = 'name this PC so San greets it by name' },

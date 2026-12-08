@@ -49,7 +49,8 @@ function Invoke-SanUpdate($cfg) {
         Copy-SanApp $src $DriveRoot $diff -Prune
         $cfgPath = Join-Path $Here 'config.json'
         if (-not (Test-Path $cfgPath)) { Copy-Item (Join-Path $Here 'config.example.json') $cfgPath }
-        Write-Host ("  updated to v{0}. Restart San to use it." -f $newVer) -ForegroundColor Green
+        $how = if ($cfg.auto_reload) { 'San reloads itself in a moment.' } else { 'Type /reload to use it.' }
+        Write-Host ("  updated to v{0}. {1}" -f $newVer, $how) -ForegroundColor Green
     } catch {
         Write-Wrapped ("Update failed: " + $_.Exception.Message) ([ConsoleColor]::Red)
     } finally {
