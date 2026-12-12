@@ -12,7 +12,8 @@ const DEFAULTS = {
   model: 'gemini-3.8-flash',
   fallback_models: ['gemini-3-flash-preview', 'gemini-2.5-flash'],
   fast_model: 'gemini-flash-lite-latest',
-  weather_city: ''
+  weather_city: '',
+  dataset: true
 };
 
 // ---------- state (localStorage) ----------
@@ -28,7 +29,9 @@ const S = {
   get reminders() { return store.get('reminders', []); },
   get notes() { return store.get('notes', []); },
   get recent() { return store.get('recent', { at: '', turns: [] }); },
-  get base() { return store.get('base', null); }
+  get base() { return store.get('base', null); },
+  get datasetQueue() { return store.get('datasetQueue', []); },
+  get practice() { return store.get('practice', { last: '', days: [], asked: [] }); }
 };
 
 // ---------- small helpers ----------
@@ -42,7 +45,10 @@ function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 function nowIso() { return new Date().toISOString(); }
 function pad(n) { return String(n).padStart(2, '0'); }
 function stamp(d = new Date()) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+function todayStr(d = new Date()) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+function localIso(d = new Date()) { return `${todayStr(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; }
 function newId() { return Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0')).join(''); }
+function newDatasetId() { const d = new Date(); return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}-${newId().slice(0, 6)}`; }
 function fmtDue(iso) {
   const d = new Date(iso); if (isNaN(d)) return iso;
   const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -173,8 +179,17 @@ async function syncNow({ quiet = false } = {}) {
       const newFacts = merged.facts.length - local.facts.length;
       store.set('facts', merged.facts); store.set('notes', merged.notes);
       store.set('reminders', merged.reminders); store.set('recent', merged.recent);
+      const acked = new Set((remote && remote.dataset_acked) || []);
+      const seenE = new Set();
+      const inbox = [];
+      for (const item of [...((remote && remote.dataset_inbox) || []), ...S.datasetQueue]) {
+        if (!item || !item.eid || acked.has(item.eid) || seenE.has(item.eid)) continue;
+        seenE.add(item.eid); inbox.push(item);
+      }
+      store.set('datasetQueue', S.datasetQueue.filter((item) => item && item.eid && !acked.has(item.eid)));
       await writeRemote(sec, { v: 1, updated: nowIso(), by: 'phone', facts: merged.facts, notes: merged.notes,
-                               reminders: merged.reminders, recent: merged.recent, settings: S.settings });
+                               reminders: merged.reminders, recent: merged.recent, settings: S.settings,
+                               dataset_inbox: inbox, dataset_acked: [...acked].slice(-200) });
       store.set('base', { facts: merged.facts, notes: merged.notes, reminders: merged.reminders });
       store.set('lastSync', nowIso());
       applySettings();
@@ -330,6 +345,81 @@ async function streamOnce(onText) {
   return { ok: true, parts, text, model: used };
 }
 
+async function callGeminiOnce(contents, sysText, withTools = false) {
+  const sec = S.secrets;
+  const payload = { systemInstruction: { parts: [{ text: sysText }] }, contents };
+  if (withTools) payload.tools = TOOLS;
+  const body = JSON.stringify(payload);
+  const models = modelOrder();
+  let resp = null, used = null, lastErr = '';
+  for (let i = 0; i < models.length; i++) {
+    const m = models[i];
+    try {
+      resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': sec.k }, body
+      });
+    } catch { return { ok: false, offline: true, error: 'No internet right now.' }; }
+    if (resp.ok) { used = m; break; }
+    const j = await resp.json().catch(() => null);
+    lastErr = (j && j.error && j.error.message) || resp.statusText;
+    const code = resp.status;
+    if (code === 429) resting[m] = Date.now() + (/per day|daily/i.test(lastErr) ? 6 * 3600e3 : 60e3);
+    else if (code === 404) resting[m] = Date.now() + 86400e3;
+    else if (code >= 500) resting[m] = Date.now() + 120e3;
+    if (![404, 429, 500, 503, 504].includes(code) || i === models.length - 1) {
+      return { ok: false, error: `Gemini error ${code}: ${lastErr}` };
+    }
+  }
+  const j = await resp.json().catch(() => null);
+  const parts = (j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
+  const text = parts.filter((p) => typeof p.text === 'string' && !p.thought).map((p) => p.text).join('').trim();
+  if (!text) return { ok: false, error: 'Gemini sent an empty reply.' };
+  return { ok: true, text, model: used };
+}
+
+// ---------- dataset (logged locally on phone, synced encrypted to drive) ----------
+function logDatasetEntry(userText, replyText, ctxTurns, source = 'phone') {
+  if (S.settings.dataset === false) return null;
+  const u = String(userText || '').trim(), a = String(replyText || '').trim();
+  if (!u || !a) return null;
+  const id = newDatasetId();
+  let ctx = (ctxTurns || []).slice(-6);
+  while (ctx.length && ctx[0].role !== 'user') ctx = ctx.slice(1);
+  const q = S.datasetQueue;
+  q.push({ eid: id, type: 'chat', id, time: localIso(), source, context: ctx, messages: [{ role: 'user', content: u }, { role: 'assistant', content: a }] });
+  while (q.length > 300) q.shift();
+  store.set('datasetQueue', q);
+  return id;
+}
+
+function rateDatasetEntry(id, rating, fixText) {
+  if (!id) return;
+  const q = S.datasetQueue;
+  const ev = { eid: `${id}:${rating}:${newId()}`, type: 'rate', ref: id, time: localIso(), rating };
+  if (rating === 'fixed' && fixText) ev.fix = fixText;
+  q.push(ev);
+  while (q.length > 300) q.shift();
+  store.set('datasetQueue', q);
+  syncSoon();
+}
+
+function practiceStreak() {
+  const days = new Set((S.practice.days || []).map(String));
+  const d = new Date();
+  if (!days.has(todayStr(d))) d.setDate(d.getDate() - 1);
+  let n = 0;
+  while (days.has(todayStr(d))) { n++; d.setDate(d.getDate() - 1); }
+  return n;
+}
+
+function savePracticeDone(questions) {
+  const p = S.practice;
+  const today = todayStr();
+  const days = [...new Set([...(p.days || []), today])].slice(-90);
+  const asked = [...(p.asked || []), ...questions].slice(-80);
+  store.set('practice', { last: today, days, asked });
+}
+
 // Send one user message, run tool calls until San answers in words.
 async function send(textIn) {
   const text = textIn.trim();
@@ -357,7 +447,17 @@ async function send(textIn) {
   bubble.body.classList.remove('cursor');
   if (final && final.ok) {
     bubble.body.innerHTML = md(final.text || '(no words, but it did what you asked)');
-    addMeta(bubble, final.text, final.model);
+    const ctx = [];
+    for (let i = 0; i < mark; i++) {
+      const m = convo[i];
+      const t = (m.parts || []).filter((p) => typeof p.text === 'string' && !p.thought).map((p) => p.text).join('').trim();
+      if (!t) continue;
+      const role = m.role === 'user' ? 'user' : 'assistant';
+      if (ctx.length && ctx[ctx.length - 1].role === role) ctx[ctx.length - 1].content += '\n' + t;
+      else ctx.push({ role, content: t });
+    }
+    const dsId = logDatasetEntry(text, final.text, ctx, 'phone');
+    addMeta(bubble, final.text, final.model, dsId);
     saveRecent(); syncSoon();
     setStatus(lastSyncText());
     $('input').value = ''; autosize();
@@ -421,14 +521,182 @@ function addBubble(kind, text) {
   return { el, body };
 }
 function addNote(text) { addBubble('note', text); }
-function addMeta(bubble, text, model) {
+function addMeta(bubble, text, model, datasetId) {
   const meta = document.createElement('div'); meta.className = 'meta';
   const copy = document.createElement('button'); copy.textContent = 'Copy';
   copy.onclick = async () => { try { await navigator.clipboard.writeText(text); toast('Copied.'); } catch { toast("Couldn't copy."); } };
   meta.appendChild(copy);
+  if (datasetId) {
+    const bGood = document.createElement('button'); bGood.className = 'rate'; bGood.textContent = 'Good';
+    const bBad  = document.createElement('button'); bBad.className = 'rate';  bBad.textContent = 'Bad';
+    const bFix  = document.createElement('button'); bFix.className = 'rate';  bFix.textContent = 'Fix';
+    const mark = (which) => {
+      bGood.className = 'rate' + (which === 'good' ? ' on-good' : '');
+      bBad.className = 'rate' + (which === 'bad' ? ' on-bad' : '');
+      bFix.className = 'rate' + (which === 'fixed' ? ' on-fixed' : '');
+      bFix.textContent = which === 'fixed' ? 'Fixed' : 'Fix';
+    };
+    bGood.onclick = () => { rateDatasetEntry(datasetId, 'good'); mark('good'); toast('Marked good.'); };
+    bBad.onclick  = () => { rateDatasetEntry(datasetId, 'bad');  mark('bad');  toast('Marked bad.'); };
+    bFix.onclick  = () => openFixSheet(text, (fixed) => {
+      if (fixed === text.trim()) { rateDatasetEntry(datasetId, 'good'); mark('good'); toast('Marked good.'); }
+      else { rateDatasetEntry(datasetId, 'fixed', fixed); mark('fixed'); toast('Saved your version.'); }
+    });
+    meta.append(bGood, bBad, bFix);
+  }
   if (model) { const m = document.createElement('span'); m.textContent = model; meta.appendChild(m); }
   bubble.el.appendChild(meta);
 }
+
+function openFixSheet(reply, onSave) {
+  openSheet("Fix San's reply", `<div class="form">
+    <p class="help">Edit San's reply into the one you wanted. Your version replaces it in your training data.</p>
+    <textarea id="fixBox" rows="7">${esc(reply)}</textarea>
+    <div class="row">
+      <button class="btn ghost" id="fixCancel">Cancel</button>
+      <button class="btn" id="fixSave">Save my version</button>
+    </div>
+  </div>`, (b) => {
+    const box = b.querySelector('#fixBox');
+    b.querySelector('#fixCancel').onclick = closeSheet;
+    b.querySelector('#fixSave').onclick = () => {
+      const v = box.value.trim();
+      if (!v) { toast('Write a reply first.'); return; }
+      closeSheet(); onSave(v);
+    };
+    setTimeout(() => box.focus(), 50);
+  });
+}
+
+let pracToken = 0;
+async function startPractice(count = 5) {
+  if (!S.secrets) { toast('Set San up first.'); return; }
+  if (S.settings.dataset === false) { toast('Dataset collection is paused on your drive.'); return; }
+  const tok = ++pracToken;
+  const alive = () => tok === pracToken && !$('sheet').hidden;
+  openSheet('Daily practice', `<p class="help">Making up ${count} questions in your topics...</p>`);
+
+  const facts = S.facts;
+  const mine = (S.recent.turns || []).filter((t) => t.role === 'user')
+    .map((t) => (t.parts || []).map((p) => p.text || '').join('').replace(/\s+/g, ' ').trim().slice(0, 160))
+    .filter(Boolean).slice(-20);
+  const asked = (S.practice.asked || []).slice(-40);
+  let p = `Write ${count} messages that this person would realistically send to San, their personal AI assistant. `;
+  p += 'Mix them: everyday help, their interests and projects, advice or opinions, a quick fact, a bit of casual chat. ';
+  p += 'Write them the way the person types. Every one must make sense on its own, with no earlier chat. ';
+  p += 'Never ask for passwords, keys or private numbers. Never repeat or closely rephrase the already-used ones. ';
+  p += 'Reply with ONLY a JSON array of strings, nothing else.';
+  if (facts.length) p += '\n\nWhat San knows about them:\n' + facts.map((f) => '- ' + f).join('\n');
+  if (mine.length) p += '\n\nThings they have asked before:\n' + mine.map((m) => '- ' + m).join('\n');
+  else p += '\n\nThey have not chatted much yet: go for common, useful everyday questions.';
+  if (asked.length) p += '\n\nAlready used (do not reuse):\n' + asked.map((a) => '- ' + a).join('\n');
+
+  const qRes = await callGeminiOnce([{ role: 'user', parts: [{ text: p }] }], 'You write realistic practice prompts for building a personal fine-tuning dataset. Output JSON only.', false);
+  if (!alive()) return;
+  if (!qRes.ok) {
+    openSheet('Daily practice', `<p class="formerr">${esc(qRes.error)}</p><button class="btn ghost" id="pClose">Close</button>`, (b) => { b.querySelector('#pClose').onclick = closeSheet; });
+    return;
+  }
+  const raw = qRes.text.replace(/^\s*```[a-zA-Z]*\s*/, '').replace(/\s*```\s*$/, '');
+  const a = raw.indexOf('['), z = raw.lastIndexOf(']');
+  let qs = [];
+  if (a >= 0 && z > a) { try { qs = JSON.parse(raw.slice(a, z + 1)); } catch {} }
+  qs = (Array.isArray(qs) ? qs : []).map((x) => String(x || '').trim()).filter(Boolean).slice(0, count);
+  if (!qs.length) {
+    openSheet('Daily practice', `<p class="formerr">Couldn't make up questions this time. Try again.</p><button class="btn ghost" id="pClose">Close</button>`, (b) => { b.querySelector('#pClose').onclick = closeSheet; });
+    return;
+  }
+
+  const stats = { good: 0, fixed: 0, bad: 0, skipped: 0 };
+  const done = [];
+  const finish = () => {
+    if (done.length) {
+      savePracticeDone(done);
+      syncSoon();
+      document.querySelectorAll('.nudge').forEach((el) => el.remove());
+    }
+    const st = practiceStreak();
+    openSheet('Practice done', `<div class="form">
+      <p class="help">${stats.good} good, ${stats.fixed} fixed by you, ${stats.bad} bad, ${stats.skipped} skipped.${done.length ? ` Streak: ${st} day(s).` : ''}</p>
+      ${stats.fixed ? '<p class="help">Your fixes are the most valuable part: they teach your model your way of answering.</p>' : ''}
+      <button class="btn" id="pDone">Done</button>
+    </div>`, (b) => { b.querySelector('#pDone').onclick = closeSheet; });
+  };
+
+  const runStep = async (idx) => {
+    if (!alive()) return;
+    if (idx >= qs.length) { finish(); return; }
+    const q = qs[idx];
+    openSheet(`Practice ${idx + 1}/${qs.length}`, `<div class="form">
+      <div class="prac-box">
+        <div class="prac-q">${esc(q)}</div>
+        <div class="prac-a"><span class="help">${esc(S.settings.bot_name)} is thinking...</span></div>
+      </div>
+    </div>`);
+    const ans = await callGeminiOnce([{ role: 'user', parts: [{ text: q }] }], systemText(), false);
+    if (!alive()) return;
+    if (!ans.ok) {
+      openSheet(`Practice ${idx + 1}/${qs.length}`, `<div class="form">
+        <p class="formerr">${esc(ans.error)}</p>
+        <div class="row">
+          <button class="btn ghost" id="pStop">Stop</button>
+          <button class="btn" id="pSkip">Skip</button>
+        </div>
+      </div>`, (b) => {
+        b.querySelector('#pStop').onclick = finish;
+        b.querySelector('#pSkip').onclick = () => { stats.skipped++; runStep(idx + 1); };
+      });
+      return;
+    }
+    done.push(q);
+    const dsId = logDatasetEntry(q, ans.text, [], 'phone-practice');
+    openSheet(`Practice ${idx + 1}/${qs.length}`, `<div class="form">
+      <div class="prac-box">
+        <div class="prac-q">${esc(q)}</div>
+        <div class="prac-a">${md(ans.text)}</div>
+      </div>
+      <div class="row" id="pBtns">
+        <button class="btn" id="pGood">Good</button>
+        <button class="btn ghost" id="pFix">Fix it</button>
+        <button class="btn danger" id="pBad">Bad</button>
+      </div>
+      <div class="form" id="pFixWrap" hidden>
+        <textarea id="pFixBox" rows="6">${esc(ans.text)}</textarea>
+        <div class="row">
+          <button class="btn ghost" id="pFixCancel">Back</button>
+          <button class="btn" id="pFixSave">Save &amp; next</button>
+        </div>
+      </div>
+      <div class="row">
+        <button class="btn ghost" id="pSkip">Skip</button>
+        <button class="btn ghost" id="pStop">Stop</button>
+      </div>
+    </div>`, (b) => {
+      b.querySelector('#pGood').onclick = () => { rateDatasetEntry(dsId, 'good'); stats.good++; runStep(idx + 1); };
+      b.querySelector('#pBad').onclick  = () => { rateDatasetEntry(dsId, 'bad');  stats.bad++;  runStep(idx + 1); };
+      b.querySelector('#pSkip').onclick = () => { stats.skipped++; runStep(idx + 1); };
+      b.querySelector('#pStop').onclick = finish;
+      b.querySelector('#pFix').onclick = () => {
+        b.querySelector('#pBtns').hidden = true;
+        b.querySelector('#pFixWrap').hidden = false;
+        b.querySelector('#pFixBox').focus();
+      };
+      b.querySelector('#pFixCancel').onclick = () => {
+        b.querySelector('#pFixWrap').hidden = true;
+        b.querySelector('#pBtns').hidden = false;
+      };
+      b.querySelector('#pFixSave').onclick = () => {
+        const v = b.querySelector('#pFixBox').value.trim();
+        if (!v) { toast('Write a reply first.'); return; }
+        if (v === ans.text.trim()) { rateDatasetEntry(dsId, 'good'); stats.good++; }
+        else { rateDatasetEntry(dsId, 'fixed', v); stats.fixed++; }
+        runStep(idx + 1);
+      };
+    });
+  };
+  runStep(0);
+}
+
 function renderChat() {
   $('chat').innerHTML = '';
   for (const m of convo) {
@@ -436,6 +704,14 @@ function renderChat() {
     if (t) addBubble(m.role === 'user' ? 'you' : 'san', t);
   }
   if (!convo.length) addNote(`Hey! I'm ${S.settings.bot_name}. What's up?`);
+  if (S.settings.dataset !== false && S.practice.last !== todayStr()) {
+    const btn = document.createElement('button');
+    btn.className = 'nudge';
+    const st = practiceStreak();
+    btn.innerHTML = `<strong>Daily practice</strong> · 5 quick questions for your data${st ? ` (${st}d streak)` : ''}`;
+    btn.onclick = () => startPractice(5);
+    $('chat').appendChild(btn);
+  }
   showDueReminders();
 }
 function applySettings() { $('botName').textContent = S.settings.bot_name; document.title = S.settings.bot_name; }
@@ -469,7 +745,11 @@ function closeSheet() { $('sheet').hidden = true; $('sheetBody').innerHTML = '';
 
 function showMenu() {
   const nRem = S.reminders.filter((r) => !r.done).length;
+  const doneToday = S.practice.last === todayStr();
+  const st = practiceStreak();
+  const pracSub = doneToday ? `done today${st ? ` · ${st}d streak` : ''}` : (st ? `${st}d streak` : '5 quick questions');
   openSheet('Menu', `<ul class="menu">
+    <li><button data-a="practice">Daily practice <small>${esc(pracSub)}</small></button></li>
     <li><button data-a="sync">Sync with the drive <small>${esc(lastSyncText())}</small></button></li>
     <li><button data-a="new">New chat <small>memory is kept</small></button></li>
     <li><button data-a="memory">What San remembers <small>${S.facts.length}</small></button></li>
@@ -479,6 +759,7 @@ function showMenu() {
   </ul>`, (b) => b.querySelectorAll('button[data-a]').forEach((btn) => { btn.onclick = () => menuAction(btn.dataset.a); }));
 }
 function menuAction(a) {
+  if (a === 'practice') { startPractice(5); return; }
   if (a === 'sync') { closeSheet(); syncNow(); }
   if (a === 'new') { closeSheet(); convo = []; saveRecent(); renderChat(); syncSoon(); }
   if (a === 'memory') showList('What San remembers', S.facts.map((f, i) => ({ i, text: f })), (i) => {

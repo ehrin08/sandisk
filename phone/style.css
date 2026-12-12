@@ -129,11 +129,31 @@ body {
 }
 .msg pre code { background: none; padding: 0; white-space: pre; }
 .msg a { color: var(--accent-2); }
-.meta { margin-top: 6px; display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--dim); }
+.meta { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; font-size: 12.5px; color: var(--dim); }
 .meta button {
   border: 0; background: none; color: var(--dim);
-  font: inherit; padding: 4px 0; cursor: pointer;
+  font: inherit; padding: 4px 2px; cursor: pointer;
 }
+.meta button.rate { padding: 3px 8px; border: 1px solid var(--line); border-radius: 10px; }
+.meta button.rate.on-good { border-color: var(--ok); color: var(--ok); }
+.meta button.rate.on-bad { border-color: var(--danger); color: var(--danger); }
+.meta button.rate.on-fixed { border-color: var(--accent-2); color: var(--accent-2); }
+.nudge {
+  align-self: center;
+  border: 1px solid var(--line); border-radius: 14px;
+  background: var(--panel); color: var(--dim);
+  padding: 8px 14px; font: inherit; font-size: 13.5px; cursor: pointer;
+}
+.nudge strong { color: var(--accent-2); font-weight: 600; }
+.prac-box {
+  background: var(--bg); border: 1px solid var(--line); border-radius: 14px;
+  padding: 12px 14px; margin: 6px 0;
+}
+.prac-q { font-weight: 600; color: var(--accent-2); margin-bottom: 8px; }
+.prac-a { color: var(--text); }
+.prac-a p { margin: 0 0 8px; }
+.prac-a p:last-child { margin-bottom: 0; }
+.prac-step { font-size: 12.5px; color: var(--dim); margin-bottom: 4px; }
 .cursor::after {
   content: "";
   display: inline-block;

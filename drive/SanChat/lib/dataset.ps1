@@ -7,6 +7,18 @@ $script:DatasetExports = Join-Path $DatasetDir 'exports'
 $script:DatasetGoal    = 500    # rough size of a first useful fine-tune
 $script:DatasetContext = 6      # earlier turns kept with each exchange, so the model learns from the flow
 $script:SanDatasetLast = $null  # id of the newest exchange logged in this session
+$script:SanDatasetLastReply = ''   # San's words in it (the Fix box starts from them)
+$script:SanDatasetRated = $null    # id of the newest exchange already rated (the window hides its rate buttons)
+
+# The window shows Good / Bad / Fix buttons under an unrated reply (gui.ps1 redefines this; the console has none).
+function Update-SanRateBar { }
+
+# The reply San should have given, starting from San's own. Console: one typed line. gui.ps1 opens an editor.
+function Read-SanFixText([string]$reply) {
+    Write-Dim 'type the reply San should have given (one line, Enter alone cancels):'
+    $t = Read-SanLine
+    return ([string]$t).Trim()
+}
 
 function Test-SanDatasetOn($cfg) { return [bool]$cfg.dataset }
 
@@ -52,7 +64,7 @@ function ConvertTo-SanDatasetTurns($history, [int]$from, [int]$to) {
 }
 
 # Log the exchange that starts at $history[$mark] (your message) and runs to the end (San's reply).
-function Add-SanDatasetEntry($cfg, $history, [int]$mark) {
+function Add-SanDatasetEntry($cfg, $history, [int]$mark, [string]$source = 'pc') {
     if (-not (Test-SanDatasetOn $cfg)) { return }
     try {
         $now = ConvertTo-SanDatasetTurns $history $mark ($history.Count - 1)
@@ -66,10 +78,13 @@ function Add-SanDatasetEntry($cfg, $history, [int]$mark) {
         }
         $id = (Get-Date -Format 'yyyyMMddHHmmss') + '-' + ([guid]::NewGuid().ToString('N').Substring(0, 6))
         Add-SanDatasetLine ([ordered]@{
-            type = 'chat'; id = $id; time = (Get-Date).ToString('s'); source = 'pc'
+            type = 'chat'; id = $id; time = (Get-Date).ToString('s'); source = $source
             context = @($ctx); messages = @($now)
         })
         $script:SanDatasetLast = $id
+        $script:SanDatasetLastReply = [string]$now[$now.Count - 1].content
+        $script:SanDatasetRated = $null
+        Update-SanRateBar
     } catch {
         if (Test-SanDriveHere) { Write-Dim "couldn't add that one to your dataset" }
     }
@@ -80,13 +95,22 @@ function Set-SanDatasetRating($cfg, [string]$rating, [string]$fix) {
     if (-not (Test-SanDatasetOn $cfg)) { Write-Dim 'the dataset is off (/dataset on to start collecting)'; return }
     if (-not $script:SanDatasetLast) { Write-Dim 'nothing to rate yet: send a message first'; return }
     if ($rating -eq 'fix') {
-        $fix = ([string]$fix).Trim()
+        $fix = (([string]$fix) -replace "`r`n", "`n").Trim()
+        if (-not $fix -and $script:SanGuiMode) {
+            $fix = Read-SanFixText $script:SanDatasetLastReply
+            if (-not $fix) { Write-Dim 'cancelled'; return }
+        }
         if (-not $fix) { Write-Dim 'usage: /fix <the reply San should have given>'; return }
-        Add-SanDatasetLine ([ordered]@{ type = 'rate'; ref = $script:SanDatasetLast; time = (Get-Date).ToString('s'); rating = 'fixed'; fix = $fix })
-        Write-Dim 'saved your version as the right answer'
-        return
+        if ($fix -ceq $script:SanDatasetLastReply.Trim()) { $rating = 'good' }   # saved without changes: San got it right
+        else {
+            Add-SanDatasetLine ([ordered]@{ type = 'rate'; ref = $script:SanDatasetLast; time = (Get-Date).ToString('s'); rating = 'fixed'; fix = $fix })
+            $script:SanDatasetRated = $script:SanDatasetLast; Update-SanRateBar
+            Write-Dim 'saved your version as the right answer'
+            return
+        }
     }
     Add-SanDatasetLine ([ordered]@{ type = 'rate'; ref = $script:SanDatasetLast; time = (Get-Date).ToString('s'); rating = $rating })
+    $script:SanDatasetRated = $script:SanDatasetLast; Update-SanRateBar
     Write-Dim $(if ($rating -eq 'good') { 'marked good' } else { 'marked bad: it stays out of exports' })
 }
 
@@ -95,6 +119,7 @@ function Remove-SanDatasetLast($cfg) {
     if (-not $script:SanDatasetLast) { return }
     try { Add-SanDatasetLine ([ordered]@{ type = 'drop'; ref = $script:SanDatasetLast; time = (Get-Date).ToString('s') }) } catch {}
     $script:SanDatasetLast = $null
+    Update-SanRateBar
 }
 
 # Everything logged, events applied: ordered id -> entry (with .rating, .fix, .dropped).
@@ -145,6 +170,12 @@ function Show-SanDatasetStats($cfg) {
     Write-Dim ('Dataset: {0} exchanges, {1} to {2}' -f $live.Count, $first, $last)
     Write-Dim ('rated: {0} good, {1} fixed by you, {2} bad, {3} not rated yet' -f $good, $fixed, $bad, ($live.Count - $good - $fixed - $bad))
     Write-Dim ('your words in it: {0:N0}   (undone and left out: {1})' -f $words, ($all.Count - $live.Count))
+    $src = @{}; foreach ($x in $live) { $k = if ($x.source -like '*practice*') { 'practice' } elseif ($x.source -like 'phone*') { 'phone' } else { 'pc' }; $src[$k] = 1 + [int]$src[$k] }
+    Write-Dim ('from: {0} PC chats, {1} phone chats, {2} practice answers' -f [int]$src.pc, [int]$src.phone, [int]$src.practice)
+    if (Get-Command Get-SanPracticeStreak -ErrorAction SilentlyContinue) {
+        $streak = Get-SanPracticeStreak
+        Write-Dim $(if ($streak -gt 0) { 'practice streak: {0} day(s) (/practice)' -f $streak } else { 'no practice streak yet: /practice takes about 5 minutes' })
+    }
     Write-Dim ('[{0}] {1}% of ~{2} usable for a first fine-tune' -f $bar, $pct, $DatasetGoal)
     Write-Dim ('{0} - saved in SanChat\memory\dataset' -f $state)
 }
@@ -208,7 +239,43 @@ function Export-SanDataset($cfg, [string]$which) {
 
 function Set-SanDatasetOn($cfg, [bool]$on) {
     $cfg.dataset = $on; Save-SanConfig $cfg
+    Update-SanRateBar
     Write-Dim $(if ($on) { 'collecting: every chat adds to your dataset' } else { 'paused: chats are no longer added (what is there stays)' })
+}
+
+# Import chat/rate events synced from the phone into the drive's JSONL log (deduped). Returns count imported.
+function Import-SanDatasetEvents($cfg, $events) {
+    $events = @($events | Where-Object { $_ })
+    if ($events.Count -eq 0) { return 0 }
+    $have = Read-SanDataset
+    $added = 0
+    foreach ($e in $events) {
+        $t = [string]$e.type
+        if ($t -eq 'chat') {
+            $id = [string]$e.id
+            if (-not $id -or $have.Contains($id)) { continue }
+            $msgs = @($e.messages | Where-Object { $_ } | ForEach-Object { [ordered]@{ role = [string]$_.role; content = [string]$_.content } })
+            if ($msgs.Count -lt 2) { continue }
+            $ctx = @($e.context | Where-Object { $_ } | ForEach-Object { [ordered]@{ role = [string]$_.role; content = [string]$_.content } })
+            $src = if ($e.source) { [string]$e.source } else { 'phone' }
+            $tm  = if ($e.time) { [string]$e.time } else { (Get-Date).ToString('s') }
+            Add-SanDatasetLine ([ordered]@{ type = 'chat'; id = $id; time = $tm; source = $src; context = @($ctx); messages = @($msgs) })
+            $have[$id] = @{ id = $id; rating = $null; fix = $null; dropped = $false }
+            $added++
+        } elseif ($t -eq 'rate') {
+            $ref = [string]$e.ref; $rat = [string]$e.rating
+            if (-not $ref -or -not $have.Contains($ref) -or $rat -notin @('good', 'bad', 'fixed')) { continue }
+            $cur = $have[$ref]
+            $fx = if ($rat -eq 'fixed') { [string]$e.fix } else { $null }
+            if ($cur.rating -eq $rat -and $cur.fix -ceq $fx) { continue }
+            $row = [ordered]@{ type = 'rate'; ref = $ref; time = $(if ($e.time) { [string]$e.time } else { (Get-Date).ToString('s') }); rating = $rat }
+            if ($rat -eq 'fixed' -and $fx) { $row.fix = $fx }
+            Add-SanDatasetLine $row
+            $cur.rating = $rat; $cur.fix = $fx
+            $added++
+        }
+    }
+    return $added
 }
 
 # /dataset | /dataset on|off | /dataset export [good]

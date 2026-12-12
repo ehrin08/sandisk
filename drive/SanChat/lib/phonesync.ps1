@@ -177,7 +177,8 @@ function Save-SanSyncLocal($cfg, $merged, $local) {
 # What the phone needs to sound like San on this drive.
 function Get-SanSyncSettings($cfg) {
     return @{ bot_name = [string]$cfg.bot_name; system_prompt = [string]$cfg.system_prompt; model = [string]$cfg.model
-              fallback_models = @($cfg.fallback_models); fast_model = [string]$cfg.fast_model; weather_city = [string]$cfg.weather_city }
+              fallback_models = @($cfg.fallback_models); fast_model = [string]$cfg.fast_model; weather_city = [string]$cfg.weather_city
+              dataset = [bool]$cfg.dataset }
 }
 
 # One full sync. Returns @{ ok; summary } or @{ ok=$false; error }.
@@ -191,11 +192,22 @@ function Invoke-SanSyncNow($cfg, [switch]$Quiet) {
     $base = Read-JsonObject $SyncBasePath
     $merged = Merge-SanSyncData $base $local $remote.data
     Save-SanSyncLocal $cfg $merged $local
+    $gotD = 0
+    $acked = @($remote.data.dataset_acked | Where-Object { $_ })
+    $inbox = @($remote.data.dataset_inbox | Where-Object { $_ })
+    if ($inbox.Count -gt 0) {
+        if ((Test-SanDatasetOn $cfg) -and (Get-Command Import-SanDatasetEvents -ErrorAction SilentlyContinue)) {
+            $gotD = Import-SanDatasetEvents $cfg $inbox
+        }
+        $newAcks = @($inbox | ForEach-Object { if ($_.eid) { [string]$_.eid } } | Where-Object { $_ })
+        $acked = @($acked + $newAcks | Select-Object -Unique)
+        if ($acked.Count -gt 200) { $acked = $acked[($acked.Count - 200)..($acked.Count - 1)] }
+    }
     $pcLabel = $env:COMPUTERNAME
     try { $l = Get-SanPcLabel (Get-SanPcInfo); if ($l) { $pcLabel = $l } } catch {}
     $data = @{ v = 1; updated = (Get-Date).ToUniversalTime().ToString('o'); by = ('PC ' + $pcLabel)
                facts = $merged.facts; notes = $merged.notes; reminders = $merged.reminders; recent = $merged.recent
-               settings = (Get-SanSyncSettings $cfg) }
+               settings = (Get-SanSyncSettings $cfg); dataset_inbox = @(); dataset_acked = @($acked) }
     $w = Write-SanSyncRemote $cfg $token $script:SyncPass $data
     if (-not $w.ok) { return $w }
     Write-JsonObject $SyncBasePath @{ facts = $merged.facts; notes = $merged.notes; reminders = $merged.reminders }
@@ -206,6 +218,7 @@ function Invoke-SanSyncNow($cfg, [switch]$Quiet) {
     $bits = @()
     if ($gotF -gt 0) { $bits += "$gotF new memory fact(s)" }
     if ($gotN -gt 0) { $bits += "$gotN new note(s)" }
+    if ($gotD -gt 0) { $bits += "$gotD phone training item(s)" }
     if ([string]$merged.recent.at -ne [string]$local.recent.at) { $bits += 'the newer conversation from your phone' }
     $from = if ($remote.data -and $remote.data.by) { [string]$remote.data.by } else { '' }
     return @{ ok = $true; summary = $(if ($bits.Count) { 'got ' + ($bits -join ', ') } else { 'everything was already in step' }); from = $from; gotRecent = ([string]$merged.recent.at -ne [string]$local.recent.at) }

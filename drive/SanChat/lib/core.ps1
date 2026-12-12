@@ -34,6 +34,7 @@ $Utf8NoBom   = New-Object System.Text.UTF8Encoding $false
 . (Join-Path $PSScriptRoot 'offline.ps1')
 . (Join-Path $PSScriptRoot 'phonesync.ps1')
 . (Join-Path $PSScriptRoot 'dataset.ps1')
+. (Join-Path $PSScriptRoot 'practice.ps1')
 
 function Get-SanConfig {
     $path = if (Test-Path $ConfigPath) { $ConfigPath } else { $ExamplePath }
@@ -45,7 +46,7 @@ function Get-SanConfig {
         cmd_timeout = 60; fallback_models = @('gemini-3-flash-preview', 'gemini-2.5-flash')
         fast_model = 'gemini-flash-lite-latest'; auto_model = $true; greeting = $true; weather_city = ''; owner = $null
         theme = 'default'; voice = $false; voice_name = ''; show_model = $true; update_repo = 'ehrin08/sandisk'; update_branch = 'master'
-        auto_reload = $true; sounds = $false; backup_auto = ''; window = $true; dataset = $true
+        auto_reload = $true; sounds = $false; backup_auto = ''; window = $true; dataset = $true; practice_nudge = $true
     }
     foreach ($k in $defaults.Keys) {
         if (-not ($cfg.PSObject.Properties.Name -contains $k)) {

@@ -37,6 +37,7 @@ $script:SanCommands = @(
     @{ name = '/bad';     args = '';    usage = '/bad';            desc = 'mark the last reply bad: kept out of exports' },
     @{ name = '/fix';     args = 'req'; usage = '/fix <better reply>'; desc = 'save the reply San should have given' },
     @{ name = '/dataset'; args = 'opt'; usage = '/dataset [on|off|export]'; desc = 'your training data: progress, pause, export' },
+    @{ name = '/practice'; args = 'opt'; usage = '/practice [n|on|off]'; desc = 'daily practice: San answers questions in your topics, you rate or fix' },
     @{ name = '/outbox';  args = 'opt'; usage = '/outbox [send|clear]'; desc = 'messages waiting for the internet' },
     @{ name = '/sync';    args = 'opt'; usage = '/sync [setup|phone|off]'; desc = 'sync memory, notes, reminders and chat with San on your phone' },
     @{ name = '/key';     args = '';    usage = '/key';            desc = 'change your Gemini API key' },

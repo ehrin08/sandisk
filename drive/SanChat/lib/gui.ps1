@@ -580,6 +580,7 @@ function Select-SanOption([string]$title, $items, [int]$current = 0) {
 function Read-SanInput([string]$prompt, $color) {
     $g = $global:SanGui
     try { Update-SanGuiHeader } catch {}
+    Update-SanRateBar
     Set-SanGuiStatus ''
     $tick = 0
     while ($true) {
@@ -594,9 +595,13 @@ function Read-SanInput([string]$prompt, $color) {
     }
     $msg = [string]$g.queue.Dequeue()
     $g.keyq.Clear()
+    if ($g.rate) { $g.rate.Visible = $false }   # a rating click while San answers would land on the wrong reply
     if ($script:Synth) { Stop-SanSpeech }   # a new message cuts San off mid-sentence
     $t = $msg.Trim()
-    if ($t.StartsWith('/')) {
+    if ($t.StartsWith('/fix ')) {
+        $one = ($t -replace '\s+', ' ')
+        Write-Host ('> ' + $(if ($one.Length -gt 70) { $one.Substring(0, 67) + '...' } else { $one })) -ForegroundColor DarkGray
+    } elseif ($t.StartsWith('/')) {
         Write-Host ('> ' + $t) -ForegroundColor DarkGray
     } elseif ($t) {
         $name = ($prompt -replace '\s*>\s*$', '').Trim()
@@ -611,8 +616,130 @@ function Read-SanInput([string]$prompt, $color) {
     return $msg
 }
 
+# ---------- rating replies for your dataset: Good / Bad / Fix it under San's newest reply ----------
+function New-SanGuiButton([string]$text, [string]$tip, [bool]$main) {
+    $g = $global:SanGui; $p = $g.pal
+    $b = New-Object Windows.Forms.Button
+    $b.Text = $text; $b.FlatStyle = 'Flat'; $b.AutoSize = $true
+    $b.Height = [int](28 * $g.scale)
+    $b.Font = New-Object Drawing.Font('Segoe UI', 9)
+    $b.Cursor = [Windows.Forms.Cursors]::Hand; $b.TabStop = $false
+    if ($main) { $b.BackColor = $p.accent; $b.ForeColor = $p.accentText; $b.FlatAppearance.BorderSize = 0 }
+    else { $b.BackColor = $p.panel; $b.ForeColor = $p.text; $b.FlatAppearance.BorderColor = $p.muted; $b.FlatAppearance.BorderSize = 1 }
+    $b.Margin = New-Object Windows.Forms.Padding(0, 0, [int](6 * $g.scale), 0)
+    if ($tip) { $g.tips.SetToolTip($b, $tip) }
+    return $b
+}
+
+# Added to the window once (also to a window opened by older San code, after a reload).
+function Add-SanGuiExtras {
+    $g = $global:SanGui
+    $s = $g.scale
+    if (-not $g.rate) {
+        $rate = New-Object Windows.Forms.Panel
+        $rate.Dock = 'Bottom'; $rate.Height = [int](38 * $s); $rate.BackColor = $g.pal.bg; $rate.Visible = $false
+        $rate.Padding = New-Object Windows.Forms.Padding([int](18 * $s), [int](4 * $s), [int](14 * $s), [int](4 * $s))
+        $flow = New-Object Windows.Forms.FlowLayoutPanel
+        $flow.Dock = 'Fill'; $flow.WrapContents = $false
+        $lbl = New-Object Windows.Forms.Label
+        $lbl.Text = 'Rate this reply:'; $lbl.AutoSize = $true; $lbl.ForeColor = $g.pal.muted
+        $lbl.Font = New-Object Drawing.Font('Segoe UI', 9)
+        $lbl.Margin = New-Object Windows.Forms.Padding(0, [int](6 * $s), [int](8 * $s), 0)
+        $good = New-SanGuiButton 'Good' 'San got it right (/good)' $false
+        $bad  = New-SanGuiButton 'Bad' 'Wrong or off: kept out of your training data (/bad)' $false
+        $fix  = New-SanGuiButton 'Fix it' 'Rewrite it the way you wanted: the best training data there is (/fix)' $false
+        $why = New-Object Windows.Forms.Label
+        $why.Text = 'builds your own training data'; $why.AutoSize = $true; $why.ForeColor = $g.pal.muted
+        $why.Font = New-Object Drawing.Font('Segoe UI', 8)
+        $why.Margin = New-Object Windows.Forms.Padding([int](6 * $s), [int](8 * $s), 0, 0)
+        $flow.Controls.AddRange(@($lbl, $good, $bad, $fix, $why))
+        $rate.Controls.Add($flow)
+        $good.add_Click({ $g = $global:SanGui; $g.rate.Visible = $false; $g.queue.Enqueue('/good'); [void]$g.input.Focus() })
+        $bad.add_Click({ $g = $global:SanGui; $g.rate.Visible = $false; $g.queue.Enqueue('/bad'); [void]$g.input.Focus() })
+        $fix.add_Click({
+            $g = $global:SanGui
+            $t = & $g.FixDialog ([string]$g.lastReply)
+            if ($t -and $t.Trim()) { $g.rate.Visible = $false; $g.queue.Enqueue('/fix ' + $t) }
+            [void]$g.input.Focus()
+        })
+        # dock order: the transcript fills what is left, so the bar goes right behind it
+        $form = $g.form
+        $form.Controls.Add($rate)
+        $form.Controls.SetChildIndex($rate, $form.Controls.GetChildIndex($g.log.Parent) + 1)
+        $g.rate = $rate
+    }
+    if (-not $g.practiceBtn) {
+        $left = $null
+        foreach ($c in $g.bottom.Controls) { foreach ($cc in $c.Controls) { if ($cc -is [Windows.Forms.FlowLayoutPanel]) { $left = $cc } } }
+        if ($left) {
+            $pb = New-SanGuiButton 'Practice' 'A few questions in your topics: San answers, you rate or fix (/practice)' $false
+            $pb.add_Click({ $g = $global:SanGui; if (-not $g.prompting) { $g.queue.Enqueue('/practice') }; [void]$g.input.Focus() })
+            $left.Controls.Add($pb)
+            $g.practiceBtn = $pb
+        }
+    }
+    # (set every time, so a reload brings the newest version)
+    $g.FixDialog = {
+        param([string]$reply)
+        $g = $global:SanGui; $pal = $g.pal; $s = $g.scale
+        $d = New-Object Windows.Forms.Form
+        $d.Text = 'Fix San''s reply'; $d.StartPosition = 'CenterParent'; $d.ShowInTaskbar = $false
+        $d.MinimizeBox = $false; $d.MaximizeBox = $false; $d.KeyPreview = $true
+        $d.BackColor = $pal.panel; $d.ForeColor = $pal.text; $d.Font = New-Object Drawing.Font('Segoe UI', 10)
+        $d.ClientSize = New-Object Drawing.Size([int](580 * $s), [int](400 * $s))
+        $d.MinimumSize = New-Object Drawing.Size([int](360 * $s), [int](260 * $s))
+        $d.Padding = New-Object Windows.Forms.Padding([int](12 * $s))
+        $hint = New-Object Windows.Forms.Label
+        $hint.Dock = 'Top'; $hint.Height = [int](40 * $s); $hint.ForeColor = $pal.muted
+        $hint.Text = 'Edit San''s reply into the one you wanted. Your version replaces it in your training data. Ctrl+Enter saves, Esc cancels.'
+        $tb = New-Object Windows.Forms.TextBox
+        $tb.Dock = 'Fill'; $tb.Multiline = $true; $tb.AcceptsReturn = $true; $tb.ScrollBars = 'Vertical'; $tb.WordWrap = $true
+        $tb.BorderStyle = 'FixedSingle'; $tb.BackColor = $pal.input; $tb.ForeColor = $pal.text
+        $tb.Font = New-Object Drawing.Font('Segoe UI', 10.5)
+        $tb.Text = (([string]$reply) -replace "`r?`n", "`r`n")
+        $btns = New-Object Windows.Forms.FlowLayoutPanel
+        $btns.Dock = 'Bottom'; $btns.FlowDirection = 'RightToLeft'; $btns.Height = [int](42 * $s)
+        $btns.Padding = New-Object Windows.Forms.Padding(0, [int](8 * $s), 0, 0)
+        $save = New-Object Windows.Forms.Button
+        $save.Text = 'Save my version'; $save.FlatStyle = 'Flat'; $save.FlatAppearance.BorderSize = 0; $save.AutoSize = $true
+        $save.BackColor = $pal.accent; $save.ForeColor = $pal.accentText; $save.Height = [int](28 * $s)
+        $cancel = New-Object Windows.Forms.Button
+        $cancel.Text = 'Cancel'; $cancel.FlatStyle = 'Flat'; $cancel.FlatAppearance.BorderColor = $pal.muted; $cancel.AutoSize = $true
+        $cancel.BackColor = $pal.panel; $cancel.ForeColor = $pal.text; $cancel.Height = [int](28 * $s)
+        $btns.Controls.AddRange(@($save, $cancel))
+        $d.Controls.Add($tb); $d.Controls.Add($hint); $d.Controls.Add($btns)
+        $state = @{ text = $null }
+        $ok = { $state.text = $tb.Text; $d.Close() }.GetNewClosure()
+        $save.add_Click($ok)
+        $cancel.add_Click({ $d.Close() }.GetNewClosure())
+        $d.add_KeyDown({
+            param($x, $e)
+            if ($e.KeyCode -eq 'Return' -and $e.Control) { $e.SuppressKeyPress = $true; & $ok }
+            elseif ($e.KeyCode -eq 'Escape') { $e.SuppressKeyPress = $true; $d.Close() }
+        }.GetNewClosure())
+        $d.add_Shown({ $tb.Focus(); $tb.SelectionStart = $tb.TextLength }.GetNewClosure())
+        [void]$d.ShowDialog($g.form)
+        $d.Dispose()
+        return $state.text
+    }
+}
+
+function Update-SanRateBar {
+    $g = $global:SanGui
+    if (-not $g -or -not $g.rate) { return }
+    $show = [bool]($script:SanDatasetLast -and $script:SanDatasetRated -ne $script:SanDatasetLast -and (Test-SanDatasetOn $cfg))
+    $g.lastReply = [string]$script:SanDatasetLastReply
+    if ($g.rate.Visible -ne $show) { $g.rate.Visible = $show; $g.log.ScrollToCaret() }
+}
+
+function Read-SanFixText([string]$reply) {
+    $t = & $global:SanGui.FixDialog $reply
+    return ([string]$t).Trim()
+}
+
 # ---------- start (or pick up the window after a reload) ----------
 if (-not $global:SanGui -or -not $global:SanGui.form -or $global:SanGui.form.IsDisposed) { New-SanGui }
+Add-SanGuiExtras
 $global:SanGui.cmds = $SanCommands
 $global:SanGui.closeAsked = $false
 Set-SanGuiStatus ''

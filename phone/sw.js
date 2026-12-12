@@ -1,5 +1,5 @@
 // San phone app: keeps the app itself available offline. API calls (Gemini, GitHub) are never cached.
-const CACHE = 'san-v1';
+const CACHE = 'san-v2';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {

@@ -104,6 +104,7 @@ if (Show-SanGreeting $cfg) {
 Write-Host ''
 }
 if (-not $Reloaded -and (Show-SanDueReminders -Missed) -gt 0) { Write-Host '' }   # ones that came due while San was closed
+if (-not $Reloaded -and -not $Resume) { Show-SanPracticeNudge $cfg }
 if (-not $Reloaded -and -not $Resume) { Invoke-SanAutoBackup $cfg }
 if ($Reloaded) { Import-SanOutbox } else { Show-SanOutboxAtStart $cfg $history }   # messages that never went out
 
@@ -171,6 +172,7 @@ while ($true) {
     if ($msg -match '^/(good|bad)$') { Set-SanDatasetRating $cfg $Matches[1] ''; Write-Host ''; continue }
     if ($msg -match '^/fix(\s+([\s\S]*))?$') { Set-SanDatasetRating $cfg 'fix' $Matches[2]; Write-Host ''; continue }
     if ($msg -match '^/dataset(\s+(.*))?$') { Invoke-SanDatasetCommand $cfg $Matches[2]; Write-Host ''; continue }
+    if ($msg -match '^/practice(\s+(.*))?$') { Invoke-SanPractice $cfg $Matches[2]; Write-Host ''; continue }
     if ($msg -match '^/outbox(\s+(.*))?$') { Invoke-SanOutboxCommand $cfg $history $Matches[2]; Write-Host ''; continue }
     if ($msg -eq '/key') { Set-SanApiKey $cfg; Write-Host ''; continue }
     if ($msg -eq '/lock') { Lock-SanApiKey $cfg; Write-Host ''; continue }

@@ -12,6 +12,7 @@
   "window": true,
   "save_history": false,
   "dataset": true,
+  "practice_nudge": true,
   "intro": true,
   "typing_ms": 6,
   "show_model": true,
